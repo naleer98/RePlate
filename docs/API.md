@@ -21,7 +21,7 @@ Base URL: `/api`
 ## Donations & Food Safety
 - `GET /api/donations` — Lists eligible non-expired donations (supports `q`, `city`, `category`, `vegetarianOnly`, `delivery`, `lat`, `lng`, `maxDistanceKm`). Automatically expires stale listings and strips private `exactAddress` for public viewers.
 - `GET /api/donations/:id` — Returns single donation details (reveals `exactAddress` only to donor, approved receiver, assigned volunteer, or admin).
-- `POST /api/donations` — Creates a donation with mandatory safety declaration (`donor` or `admin`).
+- `POST /api/donations` — Publishes an eligible donation with a mandatory safety declaration (`donor` or `admin`). Supply ISO 8601 deadlines with `Z` or a numeric UTC offset. RePlate stores the deadlines in UTC and applies the same configured minimum collection window at creation and in the public list. A shorter window returns `400` with `COLLECTION_WINDOW_TOO_SHORT`.
 - `PATCH /api/donations/:id` — Updates or withdraws a donation (blocks quantity reductions below allocated amounts).
 - `POST /api/donations/upload-image` — Uploads JPEG/PNG/WebP image (max 5 MB).
 - `POST /api/donations/:id/report-safety` — Submits a food safety incident report.

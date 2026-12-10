@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MapPin, Navigation } from 'lucide-react';
 import type { Donation } from '@shared/types';
 import { Link } from 'react-router-dom';
@@ -12,13 +12,18 @@ export function SriLankaMap({ donations, userLocation }: SriLankaMapProps) {
   const mapRef = useRef<HTMLDivElement | null>(null);
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
   const hasGoogleMaps = Boolean(apiKey && !String(apiKey).startsWith('your-'));
+  const [mapLoadFailed, setMapLoadFailed] = useState(false);
 
   useEffect(() => {
-    if (!hasGoogleMaps || !mapRef.current) return;
+    if (!hasGoogleMaps || mapLoadFailed || !mapRef.current) return;
+
+    const google = () => (window as unknown as {
+      google?: { maps?: { Map: new (el: HTMLElement, opts: unknown) => unknown; Marker: new (opts: unknown) => unknown } };
+    }).google;
 
     const initMap = () => {
-      const g = (window as unknown as { google?: { maps: { Map: new (el: HTMLElement, opts: unknown) => unknown; Marker: new (opts: unknown) => unknown } } }).google;
-      if (!g?.maps || !mapRef.current) return;
+      const maps = google()?.maps;
+      if (!maps || !mapRef.current) return;
 
       const center = userLocation
         ? { lat: userLocation.lat, lng: userLocation.lng }
@@ -26,13 +31,13 @@ export function SriLankaMap({ donations, userLocation }: SriLankaMapProps) {
           ? { lat: donations[0].location.lat, lng: donations[0].location.lng }
           : { lat: 6.9271, lng: 79.8612 };
 
-      const map = new g.maps.Map(mapRef.current, {
+      const map = new maps.Map(mapRef.current, {
         center,
         zoom: 11,
       });
 
       donations.forEach((d) => {
-        new g.maps.Marker({
+        new maps.Marker({
           position: { lat: d.location.lat, lng: d.location.lng },
           map,
           title: `${d.foodName} (${d.remainingQuantity} ${d.unit})`,
@@ -40,23 +45,39 @@ export function SriLankaMap({ donations, userLocation }: SriLankaMapProps) {
       });
     };
 
-    if ((window as unknown as { google?: unknown }).google) {
+    if (google()?.maps?.Map) {
       initMap();
       return;
     }
 
     const scriptId = 'replate-gmaps-script';
-    if (!document.getElementById(scriptId)) {
-      const script = document.createElement('script');
+    const existing = document.querySelector<HTMLScriptElement>(`script#${scriptId}`);
+    const script = existing ?? document.createElement('script');
+    if (!existing) {
       script.id = scriptId;
       script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places`;
       script.async = true;
-      script.onload = initMap;
-      document.head.appendChild(script);
+      // Remove failed scripts even if the map was closed while they were loading.
+      script.addEventListener('error', () => script.remove(), { once: true });
     }
-  }, [hasGoogleMaps, apiKey, donations, userLocation]);
+    const onError = () => {
+      script.remove();
+      setMapLoadFailed(true);
+    };
+    const onLoad = () => {
+      if (google()?.maps?.Map) initMap();
+      else onError();
+    };
+    script.addEventListener('load', onLoad);
+    script.addEventListener('error', onError);
+    if (!existing) document.head.appendChild(script);
+    return () => {
+      script.removeEventListener('load', onLoad);
+      script.removeEventListener('error', onError);
+    };
+  }, [hasGoogleMaps, mapLoadFailed, apiKey, donations, userLocation]);
 
-  if (hasGoogleMaps) {
+  if (hasGoogleMaps && !mapLoadFailed) {
     return (
       <div className="rounded-2xl border border-[#E3E9E2] bg-white overflow-hidden">
         <div ref={mapRef} className="w-full h-[420px]" aria-label="Google Map of available food donations" />
@@ -74,7 +95,9 @@ export function SriLankaMap({ donations, userLocation }: SriLankaMapProps) {
             Sri Lanka Location Directory & Distance Fallback
           </h3>
           <p className="text-xs text-[#66736A]">
-            Interactive Google Maps tiles require <code>VITE_GOOGLE_MAPS_API_KEY</code>. Showing verified general areas and Haversine distances.
+            {mapLoadFailed
+              ? 'Google Maps could not load. Showing general areas and straight-line distances.'
+              : <>Interactive Google Maps tiles require <code>VITE_GOOGLE_MAPS_API_KEY</code>. Showing verified general areas and Haversine distances.</>}
           </p>
         </div>
         {userLocation?.city && (

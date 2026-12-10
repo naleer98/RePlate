@@ -62,13 +62,14 @@ describe('RePlate Backend API & Safety Integration Tests', () => {
     expect(okRes.body.totalUsers).toBeGreaterThanOrEqual(8);
   });
 
-  it('rejects donations with expired deadlines or missing safety confirmation', async () => {
-    const pastIso = new Date(Date.now() - 3600 * 1000).toISOString();
-    const res = await request(app)
+  it('rejects expired, unconfirmed and too-short donations without writing them', async () => {
+    const now = Date.now();
+    const minWindow = DEFAULT_SYSTEM_SETTINGS.safetyRules.minRemainingMinutesForRequest;
+    const submit = (collectionDeadline: string, safetyConfirmed = true) => request(app)
       .post('/api/donations')
       .set('Authorization', `Bearer ${donorToken}`)
       .send({
-        foodName: 'Expired Test Curry',
+        foodName: 'Hidden Test Curry',
         category: 'Rice and Curry',
         description: 'Testing expired deadline validation.',
         totalQuantity: 10,
@@ -82,18 +83,30 @@ describe('RePlate Backend API & Safety Integration Tests', () => {
         safety: {
           preparationDate: '2026-12-10',
           preparationTime: '08:00',
-          collectionDeadline: pastIso,
-          safeUseDeadline: pastIso,
+          collectionDeadline,
+          safeUseDeadline: new Date(now + 4 * 3_600_000).toISOString(),
           storageCondition: 'ambient',
           packagingCondition: 'individual_meal_packs',
           ingredients: ['Rice'],
           knownAllergens: [],
           handlingNotes: '',
-          safetyConfirmed: true,
+          safetyConfirmed,
           disclaimerAccepted: true,
         },
       });
-    expect(res.status).toBe(400);
+    const expired = await submit(new Date(now - 60_000).toISOString());
+    expect(expired.status).toBe(400);
+    const unconfirmed = await submit(new Date(now + 3_600_000).toISOString(), false);
+    expect(unconfirmed.status).toBe(400);
+    const short = await submit(new Date(now + (minWindow - 1) * 60_000).toISOString());
+    expect(short.status).toBe(400);
+    expect(short.body.code).toBe('COLLECTION_WINDOW_TOO_SHORT');
+    expect(short.body.error).toContain(`${minWindow} minutes`);
+    const ambiguous = await submit(new Date(now + 3_600_000).toISOString().slice(0, -1));
+    expect(ambiguous.status).toBe(400);
+    expect(ambiguous.body.error).toContain('include a time zone');
+    const ownerList = await request(app).get('/api/donations?mine=true').set('Authorization', `Bearer ${donorToken}`);
+    expect(ownerList.body.donations.some((item: Donation) => item.foodName === 'Hidden Test Curry')).toBe(false);
   });
 
   it('enforces end-to-end transactional food rescue & prevents overbooking', async () => {
@@ -118,7 +131,7 @@ describe('RePlate Backend API & Safety Integration Tests', () => {
         safety: {
           preparationDate: '2026-12-10',
           preparationTime: '11:00',
-          collectionDeadline: futureCol,
+          collectionDeadline: new Date(Date.parse(futureCol) + 19_800_000).toISOString().replace('Z', '+05:30'),
           safeUseDeadline: futureSafe,
           storageCondition: 'hot_held',
           packagingCondition: 'individual_meal_packs',
@@ -131,10 +144,14 @@ describe('RePlate Backend API & Safety Integration Tests', () => {
       });
 
     expect(createRes.status).toBe(201);
+    expect(createRes.body.donation).toMatchObject({
+      status: 'active', remainingQuantity: 10, safety: { collectionDeadline: futureCol, safetyConfirmed: true },
+    });
     const donationId = createRes.body.donation.id;
 
     // Public list must strip exactAddress
     const publicList = await request(app).get('/api/donations');
+    expect(publicList.headers['cache-control']).toBe('no-store');
     const pubItem = publicList.body.donations.find((d: Donation) => d.id === donationId);
     expect(pubItem).toBeDefined();
     expect(pubItem.location.exactAddress).toBeUndefined();

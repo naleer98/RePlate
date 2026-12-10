@@ -21,7 +21,7 @@ import { BrandLogo } from '@/components/ui/BrandLogo';
 import { Button, IconButton } from '@/components/ui/Button';
 import { LanguageSelector } from '@/components/ui/LanguageSelector';
 import type { LanguageCode } from '@shared/types';
-import { detectVoiceLanguage, VOICE_HISTORY_REPLY_LENGTH, VOICE_HISTORY_TURNS, VOICE_REQUEST_TIMEOUT_MS, type VoiceHistoryTurn } from '@shared/voice';
+import { compactVoiceHistory, detectVoiceLanguage, VOICE_REQUEST_TIMEOUT_MS, type VoiceHistoryTurn } from '@shared/voice';
 import './voice-assistant.css';
 
 const VoiceMarkdown = lazy(() => import('./VoiceMarkdown'));
@@ -63,6 +63,8 @@ function voiceErrorKey(error: unknown): string {
       case 'BILLING_REQUIRED': return 'voice.accessError';
       case 'MODEL_UNAVAILABLE': return 'voice.modelError';
     }
+    if (error.status === 504) return 'voice.timeoutError';
+    if (error.status === 503) return 'voice.providerBusy';
   }
   if (error instanceof TypeError) return 'voice.networkError';
   if (error instanceof Error && error.name === 'TimeoutError') return 'voice.timeoutError';
@@ -100,7 +102,7 @@ function VoiceAssistantPanel() {
   const [speaking, setSpeaking] = useState(false);
   const [muted, setMuted] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
-  const [lastReplyModel, setLastReplyModel] = useState<string>();
+  const [hasProviderReply, setHasProviderReply] = useState(false);
   const history = useRef<VoiceHistoryTurn[]>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speechRequest = useRef<AbortController | null>(null);
@@ -167,21 +169,10 @@ function VoiceAssistantPanel() {
 
   useEffect(() => {
     if (!voiceOpen || !isOnline) return;
-    let controller: AbortController | undefined;
-    const refresh = () => {
-      controller?.abort();
-      controller = new AbortController();
-      void withVoiceDeadline(controller, refreshSystemStatus).catch(() => undefined);
-    };
-    refresh();
-    const timer = systemStatus.geminiConfigured && !systemStatus.geminiVerified
-      ? window.setInterval(refresh, 15_000)
-      : undefined;
-    return () => {
-      controller?.abort();
-      window.clearInterval(timer);
-    };
-  }, [voiceOpen, isOnline, refreshSystemStatus, systemStatus.geminiConfigured, systemStatus.geminiVerified]);
+    const controller = new AbortController();
+    void withVoiceDeadline(controller, refreshSystemStatus).catch(() => undefined);
+    return () => controller.abort();
+  }, [voiceOpen, isOnline, refreshSystemStatus]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -322,7 +313,6 @@ function VoiceAssistantPanel() {
       const res = await apiFetch<{
         replyText: string;
         replyLanguage: LanguageCode;
-        modelUsed: string;
         executedTools: string[];
         navigationTarget?: string;
         languageChange?: LanguageCode;
@@ -339,13 +329,9 @@ function VoiceAssistantPanel() {
       });
 
       if (signal.aborted) return;
-      setLastReplyModel(res.modelUsed);
-      history.current = [...history.current, { message: trimmed, reply: res.replyText.slice(0, VOICE_HISTORY_REPLY_LENGTH) }]
-        .slice(-VOICE_HISTORY_TURNS);
+      setHasProviderReply(true);
+      history.current = compactVoiceHistory([...history.current, { message: trimmed, reply: res.replyText }]);
       const replyLanguage = res.replyLanguage ?? res.languageChange ?? inputLanguage;
-      if (!systemStatus.geminiVerified || res.modelUsed !== systemStatus.geminiModel) {
-        void withVoiceDeadline(new AbortController(), refreshSystemStatus).catch(() => undefined);
-      }
       setMessages((prev) => [
         ...prev,
         {
@@ -369,6 +355,7 @@ function VoiceAssistantPanel() {
       }
     }, (error) => {
       const msg = t(voiceErrorKey(error), { lng: inputLanguage });
+      setInputText((current) => current || trimmed);
       setMessages((prev) => [
         ...prev,
         {
@@ -611,10 +598,10 @@ function VoiceAssistantPanel() {
             </header>
 
             <div ref={scrollRef} className="voice-transcript" role="log" aria-label={t('voice.conversation')}>
-              {!systemStatus.geminiVerified && (
+              {!systemStatus.geminiVerified && !hasProviderReply && (
                 <p className="voice-notice" title={systemStatus.geminiErrorMessage}>
                   {t(systemStatus.geminiConfigured
-                    ? lastReplyModel && lastReplyModel !== systemStatus.geminiModel ? 'voice.aiFallback' : 'voice.aiUnverified'
+                    ? 'voice.aiUnverified'
                     : 'voice.aiUnavailable')}
                 </p>
               )}

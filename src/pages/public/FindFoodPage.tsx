@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { LayoutGrid, List, Map as MapIcon, LocateFixed } from 'lucide-react';
@@ -13,6 +13,10 @@ import { Modal } from '@/components/ui/Modal';
 import { useApp } from '@/contexts/AppContext';
 import type { Donation } from '@shared/types';
 
+function donationDeadline(donation: Donation): number {
+  return Math.min(Date.parse(donation.safety.collectionDeadline), Date.parse(donation.safety.safeUseDeadline));
+}
+
 export function FindFoodPage() {
   const { t } = useTranslation();
   const { user, isOnline, refreshNotificationsCount } = useApp();
@@ -21,6 +25,7 @@ export function FindFoodPage() {
   const [donations, setDonations] = useState<Array<Donation & { distanceKm?: number | null }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const donationRequest = useRef<AbortController | null>(null);
   const [viewMode, setViewMode] = useState<'grid' | 'list' | 'map'>('grid');
 
   const [q, setQ] = useState('');
@@ -40,6 +45,9 @@ export function FindFoodPage() {
   const [reqError, setReqError] = useState<string | null>(null);
 
   const loadDonations = useCallback(async () => {
+    donationRequest.current?.abort();
+    const controller = new AbortController();
+    donationRequest.current = controller;
     setLoading(true);
     setError(null);
     try {
@@ -54,20 +62,43 @@ export function FindFoodPage() {
         params.set('lng', String(userCoords.lng));
       }
       const res = await apiFetch<{ donations: Array<Donation & { distanceKm?: number | null }> }>(
-        `/api/donations?${params.toString()}`
+        `/api/donations?${params.toString()}`,
+        { signal: controller.signal, cache: 'no-store' }
       );
-      setDonations(res.donations);
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(res?.donations)) throw new Error('Could not read the available food listings.');
+      const now = Date.now();
+      setDonations(res.donations.filter((donation) => donationDeadline(donation) > now));
     } catch (err) {
+      if (controller.signal.aborted) return;
+      setDonations([]);
       setError(err instanceof Error ? err.message : t('common.errorGeneric'));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [q, city, category, vegetarianOnly, deliveryFilter, userCoords, t]);
 
   useEffect(() => {
     const timer = window.setTimeout(loadDonations, 220);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      donationRequest.current?.abort();
+    };
   }, [loadDonations]);
+
+  useEffect(() => {
+    if (donations.length === 0) return;
+    const nextDeadline = donations.reduce(
+      (earliest, donation) => Math.min(earliest, donationDeadline(donation)),
+      Infinity
+    );
+    const timer = window.setTimeout(() => {
+      const now = Date.now();
+      setDonations((current) => current.filter((donation) => donationDeadline(donation) > now));
+      setSelectedDonation((current) => current && donationDeadline(current) > now ? current : null);
+    }, Math.min(Math.max(0, nextDeadline - Date.now()), 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [donations]);
 
   const handleUseMyLocation = () => {
     setLocNotice(null);
@@ -234,7 +265,7 @@ export function FindFoodPage() {
           <SkeletonCard />
           <SkeletonCard />
         </div>
-      ) : donations.length === 0 ? (
+      ) : error ? null : donations.length === 0 ? (
         <EmptyState
           title={t('food.noFood')}
           description="Try clearing your search filters or selecting another Sri Lankan city."

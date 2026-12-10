@@ -148,7 +148,7 @@ donationRouter.get('/', optionalAuth, async (req: AuthenticatedRequest, res) => 
     return list;
   });
 
-  res.json({ donations: data });
+  res.set('Cache-Control', 'no-store').json({ donations: data });
 });
 
 donationRouter.get('/:id', optionalAuth, async (req: AuthenticatedRequest, res) => {
@@ -218,7 +218,11 @@ donationRouter.post('/', requireAuth, requireRole('donor', 'admin'), async (req:
     deliveryPreference: data.deliveryPreference,
     availablePickupTime: data.availablePickupTime.trim(),
     location: data.location,
-    safety: data.safety,
+    safety: {
+      ...data.safety,
+      collectionDeadline: new Date(colMs).toISOString(),
+      safeUseDeadline: new Date(safeMs).toISOString(),
+    },
     aiMetadata: data.aiMetadata,
     status: 'active',
     isDemo: donor.isDemo || false,
@@ -226,7 +230,9 @@ donationRouter.post('/', requireAuth, requireRole('donor', 'admin'), async (req:
     updatedAt: now,
   };
 
-  await dbStore.withLock((db) => {
+  const minimumWindow = await dbStore.withLock((db) => {
+    const minRemaining = db.systemSettings.safetyRules.minRemainingMinutesForRequest;
+    if (!isDonationEligible(newDonation, Date.now(), minRemaining).eligible) return minRemaining;
     db.donations.unshift(newDonation);
     // Notify nearby verified receivers in the same city
     const receiversInCity = db.users.filter(
@@ -244,7 +250,16 @@ donationRouter.post('/', requireAuth, requireRole('donor', 'admin'), async (req:
         createdAt: now,
       });
     }
+    return null;
   });
+
+  if (minimumWindow !== null) {
+    res.status(400).json({
+      code: 'COLLECTION_WINDOW_TOO_SHORT',
+      error: `To publish this donation, set a collection deadline at least ${minimumWindow} minutes from now, within the food’s safe-use deadline.`,
+    });
+    return;
+  }
 
   await dbStore.appendLog(donor.id, donor.role, 'CREATE_DONATION', 'donation', newDonation.id, `Listed ${newDonation.foodName}`);
   res.status(201).json({ donation: newDonation });

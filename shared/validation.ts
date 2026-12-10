@@ -34,8 +34,8 @@ export const registerSchema = registrationProfileSchema.extend({
 export const safetyDeclarationSchema = z.object({
   preparationDate: z.string().min(8),
   preparationTime: z.string().min(4),
-  safeUseDeadline: z.string().min(10),
-  collectionDeadline: z.string().min(10),
+  safeUseDeadline: z.iso.datetime({ offset: true, error: 'Safe-use deadline must include a time zone' }),
+  collectionDeadline: z.iso.datetime({ offset: true, error: 'Collection deadline must include a time zone' }),
   storageCondition: z.enum(['ambient', 'refrigerated', 'hot_held', 'frozen']),
   storageTemperature: z.string().max(40).optional(),
   packagingCondition: z.enum([
@@ -136,7 +136,7 @@ export function isDonationEligible(
   if (safeUseMs <= nowMs) {
     return { eligible: false, reason: 'Food safe-use deadline has passed' };
   }
-  if (collectionMs - nowMs < minRemainingMinutes * 60 * 1000) {
+  if (collectionMs <= nowMs || collectionMs - nowMs < minRemainingMinutes * 60 * 1000) {
     return { eligible: false, reason: 'Collection deadline has expired or is too close' };
   }
   return { eligible: true };

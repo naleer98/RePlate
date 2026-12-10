@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Camera, Sparkles, AlertTriangle, Upload, CheckCircle2, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { colomboDateTimeInput, colomboDeadlineToIso } from '@/lib/colomboTime';
 import {
   COMMON_ALLERGENS,
   FOOD_CATEGORIES,
@@ -29,13 +30,6 @@ interface ScanSuggestion {
   modelUsed: string;
 }
 
-function defaultDeadlineIso(hoursAhead: number): string {
-  const dt = new Date(Date.now() + hoursAhead * 3600 * 1000);
-  // Format as yyyy-MM-ddTHH:mm for datetime-local input
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
-}
-
 export function CreateDonationPage() {
   const { user, systemStatus, isOnline, voiceDraftDonation, setVoiceDraftDonation } = useApp();
   const navigate = useNavigate();
@@ -57,10 +51,10 @@ export function CreateDonationPage() {
   const [exactAddress, setExactAddress] = useState(user?.location.exactAddress || '');
 
   // Safety declaration
-  const [preparationDate, setPreparationDate] = useState(new Date().toISOString().slice(0, 10));
+  const [preparationDate, setPreparationDate] = useState(() => colomboDateTimeInput(Date.now()).slice(0, 10));
   const [preparationTime, setPreparationTime] = useState('11:00');
-  const [collectionDeadline, setCollectionDeadline] = useState(defaultDeadlineIso(4));
-  const [safeUseDeadline, setSafeUseDeadline] = useState(defaultDeadlineIso(6));
+  const [collectionDeadline, setCollectionDeadline] = useState(() => colomboDateTimeInput(Date.now() + 4 * 3_600_000));
+  const [safeUseDeadline, setSafeUseDeadline] = useState(() => colomboDateTimeInput(Date.now() + 6 * 3_600_000));
   const [storageCondition, setStorageCondition] = useState<StorageCondition>('hot_held');
   const [storageTemperature, setStorageTemperature] = useState('');
   const [packagingCondition, setPackagingCondition] = useState<PackagingCondition>('individual_meal_packs');
@@ -187,8 +181,8 @@ export function CreateDonationPage() {
           safety: {
             preparationDate,
             preparationTime,
-            collectionDeadline: new Date(collectionDeadline).toISOString(),
-            safeUseDeadline: new Date(safeUseDeadline).toISOString(),
+            collectionDeadline: colomboDeadlineToIso(collectionDeadline),
+            safeUseDeadline: colomboDeadlineToIso(safeUseDeadline),
             storageCondition,
             storageTemperature: storageTemperature || undefined,
             packagingCondition,
@@ -460,8 +454,8 @@ export function CreateDonationPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <Input label="Preparation Date" type="date" value={preparationDate} onChange={(e) => setPreparationDate(e.target.value)} required />
             <Input label="Preparation Time" type="time" value={preparationTime} onChange={(e) => setPreparationTime(e.target.value)} required />
-            <Input label="Collection Deadline" type="datetime-local" value={collectionDeadline} onChange={(e) => setCollectionDeadline(e.target.value)} required />
-            <Input label="Safe-Use Deadline" type="datetime-local" value={safeUseDeadline} onChange={(e) => setSafeUseDeadline(e.target.value)} required />
+            <Input label="Collection Deadline" hint="Sri Lanka time (Asia/Colombo)" type="datetime-local" value={collectionDeadline} onChange={(e) => setCollectionDeadline(e.target.value)} required />
+            <Input label="Safe-Use Deadline" hint="Sri Lanka time (Asia/Colombo)" type="datetime-local" value={safeUseDeadline} onChange={(e) => setSafeUseDeadline(e.target.value)} required />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
