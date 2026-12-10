@@ -1,0 +1,988 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model (RePlate Food Rescue Platform)
+    // ===============================================================
+    //
+    // Auth & RBAC Assumptions:
+    //   - Firebase Authentication is required for all collection access.
+    //   - Administrator privileges are derived strictly from trusted Firebase Auth
+    //     custom claims (`request.auth.token.admin == true || request.auth.token.role == 'admin'`),
+    //     never from client-supplied document fields.
+    //   - Server-side Express / Admin SDK operations bypass security rules.
+    //
+    // Collection: users
+    // Document ID: {userId} (Firebase Auth UID)
+    // Fields:
+    //   - id: string (required, == userId, immutable)
+    //   - email: string (required, valid email, <= 254 chars)
+    //   - fullName: string (required, 2..120 chars)
+    //   - phone: string (optional, <= 25 chars)
+    //   - role: string (required, 'donor'|'receiver'|'volunteer'|'admin'; self-create excludes 'admin'; immutable for non-admin)
+    //   - preferredLanguage: string (required, 'en'|'ta'|'si')
+    //   - verificationStatus: string (required, 'pending'|'verified'|'rejected'|'suspended'; 'pending' on self-create; immutable for non-admin)
+    //   - emailVerified: bool (required)
+    //   - consentAccepted: bool (required, true)
+    //   - organizationName: string (optional, <= 150 chars)
+    //   - organizationCategory: string (optional, <= 100 chars)
+    //   - contactPerson: string (optional, <= 120 chars)
+    //   - location: GeoLocation map (required)
+    //   - dietaryPreferences: list<DietaryTag> (optional, <= 6 items)
+    //   - allergensToAvoid: list<string> (optional, <= 25 items)
+    //   - capacityPortions: int (optional, 1..10000)
+    //   - vehicleType: string (optional, 'bicycle'|'motorcycle'|'three_wheeler'|'car'|'van')
+    //   - volunteerAvailable: bool (optional)
+    //   - accessibility: map (optional: highContrast bool, fontScale enum, reducedMotion bool)
+    //   - notificationPreferences: map (optional: inApp, push, nearbyFood, deadlines bools)
+    //   - isDemo: bool (optional, false for non-admin, immutable for non-admin)
+    //   - createdAt: timestamp|ISO-8601 string (required, immutable)
+    //   - updatedAt: timestamp|ISO-8601 string (required)
+    //
+    // Collection: donations
+    // Document ID: {donationId}
+    // Fields:
+    //   - id: string (required, == donationId, immutable)
+    //   - donorId: string (required, == request.auth.uid on create, immutable)
+    //   - donorName: string (required, 1..120 chars)
+    //   - donorOrganization: string (optional, <= 150 chars)
+    //   - foodName: string (required, 2..140 chars)
+    //   - category: string (required, FoodCategory enum)
+    //   - description: string (required, 8..1200 chars)
+    //   - localizedDescriptions: LocalizedText map (optional)
+    //   - imageUrls: list<string> (required, <= 5 items, valid URL or /images|/uploads path)
+    //   - totalQuantity: number (required, > 0 && <= 10000)
+    //   - remainingQuantity: number (required, >= 0 && <= totalQuantity)
+    //   - unit: string (required, 'portions'|'kg'|'packets'|'loaves'|'boxes')
+    //   - portions: int (required, 1..20000)
+    //   - estimatedWeightKg: number (required, > 0 && <= 10000)
+    //   - dietaryTags: list<DietaryTag> (required, <= 6 items)
+    //   - isVegetarian: bool (required)
+    //   - deliveryPreference: string (required, 'pickup_only'|'volunteer_delivery'|'either')
+    //   - availablePickupTime: string (required, 3..100 chars)
+    //   - location: GeoLocation map (required)
+    //   - safety: SafetyDeclaration map (required, safetyConfirmed == true, disclaimerAccepted == true)
+    //   - aiMetadata: map (optional)
+    //   - status: string (required, DonationStatus enum)
+    //   - isDemo: bool (optional, immutable for non-admin)
+    //   - createdAt: timestamp|ISO-8601 string (required, immutable)
+    //   - updatedAt: timestamp|ISO-8601 string (required)
+    //
+    // Collection: donationRequests
+    // Document ID: {requestId}
+    // Fields:
+    //   - id, donationId, donationFoodName, donorId, receiverId, receiverName,
+    //     receiverOrganization, receiverLocation, requestedQuantity, approvedQuantity,
+    //     unit, fulfillmentMethod, notes, dietaryNotes, status, rejectionReason,
+    //     isDemo, createdAt, updatedAt
+    //
+    // Collection: deliveries
+    // Document ID: {deliveryId}
+    // Fields:
+    //   - id, requestId, donationId, foodName, quantity, unit, donorId, donorName,
+    //     receiverId, receiverName, volunteerId, volunteerName, pickupLocation,
+    //     dropoffLocation, collectionInstructions, deliveryInstructions, pickupCode,
+    //     deliveryCode, status, liveLocationSharing, issueReport, statusHistory,
+    //     isDemo, createdAt, updatedAt
+    //
+    // Collection: safetyReports
+    // Document ID: {reportId}
+    // Fields:
+    //   - id, donationId, deliveryId, reporterId, reporterName, severity, category,
+    //     description, status, adminNotes, createdAt, updatedAt
+    //
+    // Collection: notifications
+    // Document ID: {notificationId}
+    // Fields:
+    //   - id, userId, type, title, message, localizedTitle, localizedMessage,
+    //     relatedId, read, createdAt
+    //
+    // Collection: impactRecords
+    // Document ID: {recordId}
+    // Fields:
+    //   - id, donationId, requestId, deliveryId, donorId, receiverId, volunteerId,
+    //     category, city, portionsDelivered, weightKg, estimatedCo2SavedKg,
+    //     isDemo, confirmedAt
+    //
+    // Collections: activityLogs, aiAnalysis (admin read, server-only write)
+    // Collection: systemSettings (authenticated read, admin write only)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+             (request.auth.token.admin == true || request.auth.token.role == 'admin');
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 5 &&
+             email.size() <= 254 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() <= 1000 &&
+             (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidMediaUrl(url) {
+      return url is string &&
+             url.size() >= 1 &&
+             url.size() <= 1000 &&
+             (isValidUrl(url) || url.matches("^/(images|uploads)/[a-zA-Z0-9._/-]+$"));
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() >= 19 &&
+             dateStr.size() <= 40 &&
+             dateStr.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$");
+    }
+
+    function isValidDateTime(val) {
+      return (val is timestamp) || isValidDateString(val);
+    }
+
+    function isValidShortDate(val) {
+      return val is string &&
+             val.size() >= 8 &&
+             val.size() <= 30 &&
+             val.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}.*$");
+    }
+
+    function isValidShortTime(val) {
+      return val is string &&
+             val.size() >= 4 &&
+             val.size() <= 20 &&
+             val.matches("^[0-9]{2}:[0-9]{2}.*$");
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    function getUserRole() {
+      return request.auth.token.role != null
+        ? request.auth.token.role
+        : (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+            : null);
+    }
+
+    function isDonor() {
+      return isAdmin() || getUserRole() == 'donor';
+    }
+
+    function isReceiver() {
+      return isAdmin() || getUserRole() == 'receiver';
+    }
+
+    function isValidFoodCategory(cat) {
+      return cat in [
+        'Rice and Curry',
+        'Bread',
+        'String Hoppers',
+        'Hoppers',
+        'Vegetable Meals',
+        'Biryani',
+        'Fruits',
+        'Bakery Products',
+        'Packaged Meals'
+      ];
+    }
+
+    function isValidUnit(unit) {
+      return unit in ['portions', 'kg', 'packets', 'loaves', 'boxes'];
+    }
+
+    function isValidDietaryTags(tags) {
+      return tags is list &&
+             tags.size() <= 6 &&
+             tags.hasOnly([
+               'vegetarian',
+               'vegan',
+               'non_vegetarian',
+               'dairy_free',
+               'nut_free',
+               'halal_friendly'
+             ]);
+    }
+
+    function isValidGeoLocation(loc) {
+      return loc is map &&
+             hasRequiredFields(loc, ['city', 'district', 'generalArea', 'lat', 'lng']) &&
+             hasOnlyAllowedFields(loc, ['city', 'district', 'generalArea', 'exactAddress', 'lat', 'lng']) &&
+             isValidString(loc.city, 2, 80) &&
+             isValidString(loc.district, 2, 80) &&
+             isValidString(loc.generalArea, 2, 160) &&
+             isOptionalString(loc, 'exactAddress', 0, 300) &&
+             loc.lat is number && loc.lat >= -90 && loc.lat <= 90 &&
+             loc.lng is number && loc.lng >= -180 && loc.lng <= 180;
+    }
+
+    function isValidLocalizedText(obj) {
+      return obj is map &&
+             hasOnlyAllowedFields(obj, ['en', 'ta', 'si']) &&
+             isOptionalString(obj, 'en', 0, 2000) &&
+             isOptionalString(obj, 'ta', 0, 2000) &&
+             isOptionalString(obj, 'si', 0, 2000);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUserAccessibility(acc) {
+      return acc is map &&
+             hasRequiredFields(acc, ['highContrast', 'fontScale', 'reducedMotion']) &&
+             hasOnlyAllowedFields(acc, ['highContrast', 'fontScale', 'reducedMotion']) &&
+             acc.highContrast is bool &&
+             acc.fontScale in ['normal', 'large', 'xlarge'] &&
+             acc.reducedMotion is bool;
+    }
+
+    function isValidNotificationPreferences(prefs) {
+      return prefs is map &&
+             hasRequiredFields(prefs, ['inApp', 'push', 'nearbyFood', 'deadlines']) &&
+             hasOnlyAllowedFields(prefs, ['inApp', 'push', 'nearbyFood', 'deadlines']) &&
+             prefs.inApp is bool &&
+             prefs.push is bool &&
+             prefs.nearbyFood is bool &&
+             prefs.deadlines is bool;
+    }
+
+    function isValidUser(data) {
+      return hasRequiredFields(data, [
+               'id', 'email', 'fullName', 'role', 'preferredLanguage',
+               'verificationStatus', 'emailVerified', 'consentAccepted',
+               'location', 'createdAt', 'updatedAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id', 'email', 'fullName', 'phone', 'role', 'preferredLanguage',
+               'verificationStatus', 'emailVerified', 'consentAccepted',
+               'organizationName', 'organizationCategory', 'contactPerson',
+               'location', 'dietaryPreferences', 'allergensToAvoid',
+               'capacityPortions', 'vehicleType', 'volunteerAvailable',
+               'accessibility', 'notificationPreferences', 'isDemo',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 128) &&
+             isValidEmail(data.email) &&
+             isValidString(data.fullName, 2, 120) &&
+             isOptionalString(data, 'phone', 0, 25) &&
+             data.role in ['donor', 'receiver', 'volunteer', 'admin'] &&
+             data.preferredLanguage in ['en', 'ta', 'si'] &&
+             data.verificationStatus in ['pending', 'verified', 'rejected', 'suspended'] &&
+             data.emailVerified is bool &&
+             data.consentAccepted is bool && data.consentAccepted == true &&
+             isOptionalString(data, 'organizationName', 0, 150) &&
+             isOptionalString(data, 'organizationCategory', 0, 100) &&
+             isOptionalString(data, 'contactPerson', 0, 120) &&
+             isValidGeoLocation(data.location) &&
+             (!('dietaryPreferences' in data) || isValidDietaryTags(data.dietaryPreferences)) &&
+             (!('allergensToAvoid' in data) || (isValidList(data.allergensToAvoid, 25) && (data.allergensToAvoid.size() == 0 || isValidString(data.allergensToAvoid[0], 1, 80)))) &&
+             (!('capacityPortions' in data) || (data.capacityPortions is int && data.capacityPortions > 0 && data.capacityPortions <= 10000)) &&
+             (!('vehicleType' in data) || data.vehicleType in ['bicycle', 'motorcycle', 'three_wheeler', 'car', 'van']) &&
+             (!('volunteerAvailable' in data) || data.volunteerAvailable is bool) &&
+             (!('accessibility' in data) || isValidUserAccessibility(data.accessibility)) &&
+             (!('notificationPreferences' in data) || isValidNotificationPreferences(data.notificationPreferences)) &&
+             (!('isDemo' in data) || data.isDemo is bool) &&
+             isValidDateTime(data.createdAt) &&
+             isValidDateTime(data.updatedAt);
+    }
+
+    function isValidSafetyDeclaration(safety) {
+      return safety is map &&
+             hasRequiredFields(safety, [
+               'preparationDate', 'preparationTime', 'safeUseDeadline',
+               'collectionDeadline', 'storageCondition', 'packagingCondition',
+               'ingredients', 'knownAllergens', 'handlingNotes',
+               'safetyConfirmed', 'disclaimerAccepted'
+             ]) &&
+             hasOnlyAllowedFields(safety, [
+               'preparationDate', 'preparationTime', 'safeUseDeadline',
+               'collectionDeadline', 'storageCondition', 'storageTemperature',
+               'packagingCondition', 'ingredients', 'knownAllergens',
+               'handlingNotes', 'safetyConfirmed', 'disclaimerAccepted'
+             ]) &&
+             isValidShortDate(safety.preparationDate) &&
+             isValidShortTime(safety.preparationTime) &&
+             isValidDateTime(safety.safeUseDeadline) &&
+             isValidDateTime(safety.collectionDeadline) &&
+             safety.storageCondition in ['ambient', 'refrigerated', 'hot_held', 'frozen'] &&
+             isOptionalString(safety, 'storageTemperature', 0, 40) &&
+             safety.packagingCondition in ['sealed_food_grade', 'covered_containers', 'individual_meal_packs', 'crates'] &&
+             isValidList(safety.ingredients, 40) &&
+             (safety.ingredients.size() == 0 || isValidString(safety.ingredients[0], 1, 80)) &&
+             isValidList(safety.knownAllergens, 25) &&
+             (safety.knownAllergens.size() == 0 || isValidString(safety.knownAllergens[0], 1, 80)) &&
+             isValidString(safety.handlingNotes, 0, 500) &&
+             safety.safetyConfirmed is bool && safety.safetyConfirmed == true &&
+             safety.disclaimerAccepted is bool && safety.disclaimerAccepted == true;
+    }
+
+    function isValidAiMetadata(meta) {
+      return meta is map &&
+             hasRequiredFields(meta, ['scannedWithGemini', 'donorEdited']) &&
+             hasOnlyAllowedFields(meta, ['scannedWithGemini', 'confidenceNote', 'modelUsed', 'donorEdited']) &&
+             meta.scannedWithGemini is bool &&
+             isOptionalString(meta, 'confidenceNote', 0, 500) &&
+             isOptionalString(meta, 'modelUsed', 0, 100) &&
+             meta.donorEdited is bool;
+    }
+
+    function isValidImageUrlList(urls) {
+      return urls is list &&
+             urls.size() <= 5 &&
+             (urls.size() == 0 || isValidMediaUrl(urls[0])) &&
+             (urls.size() <= 1 || isValidMediaUrl(urls[1])) &&
+             (urls.size() <= 2 || isValidMediaUrl(urls[2])) &&
+             (urls.size() <= 3 || isValidMediaUrl(urls[3])) &&
+             (urls.size() <= 4 || isValidMediaUrl(urls[4]));
+    }
+
+    function isValidDonation(data) {
+      return hasRequiredFields(data, [
+               'id', 'donorId', 'donorName', 'foodName', 'category',
+               'description', 'imageUrls', 'totalQuantity', 'remainingQuantity',
+               'unit', 'portions', 'estimatedWeightKg', 'dietaryTags',
+               'isVegetarian', 'deliveryPreference', 'availablePickupTime',
+               'location', 'safety', 'status', 'createdAt', 'updatedAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id', 'donorId', 'donorName', 'donorOrganization', 'foodName',
+               'category', 'description', 'localizedDescriptions', 'imageUrls',
+               'totalQuantity', 'remainingQuantity', 'unit', 'portions',
+               'estimatedWeightKg', 'dietaryTags', 'isVegetarian',
+               'deliveryPreference', 'availablePickupTime', 'location',
+               'safety', 'aiMetadata', 'status', 'isDemo',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 128) &&
+             isValidString(data.donorId, 1, 128) &&
+             isValidString(data.donorName, 1, 120) &&
+             isOptionalString(data, 'donorOrganization', 0, 150) &&
+             isValidString(data.foodName, 2, 140) &&
+             isValidFoodCategory(data.category) &&
+             isValidString(data.description, 8, 1200) &&
+             (!('localizedDescriptions' in data) || isValidLocalizedText(data.localizedDescriptions)) &&
+             isValidImageUrlList(data.imageUrls) &&
+             data.totalQuantity is number && data.totalQuantity > 0 && data.totalQuantity <= 10000 &&
+             data.remainingQuantity is number && data.remainingQuantity >= 0 && data.remainingQuantity <= data.totalQuantity &&
+             isValidUnit(data.unit) &&
+             data.portions is int && data.portions > 0 && data.portions <= 20000 &&
+             data.estimatedWeightKg is number && data.estimatedWeightKg > 0 && data.estimatedWeightKg <= 10000 &&
+             isValidDietaryTags(data.dietaryTags) &&
+             data.isVegetarian is bool &&
+             data.deliveryPreference in ['pickup_only', 'volunteer_delivery', 'either'] &&
+             isValidString(data.availablePickupTime, 3, 100) &&
+             isValidGeoLocation(data.location) &&
+             isValidSafetyDeclaration(data.safety) &&
+             (!('aiMetadata' in data) || isValidAiMetadata(data.aiMetadata)) &&
+             data.status in ['active', 'partially_allocated', 'fully_allocated', 'completed', 'expired', 'withdrawn', 'cancelled', 'flagged'] &&
+             (!('isDemo' in data) || data.isDemo is bool) &&
+             isValidDateTime(data.createdAt) &&
+             isValidDateTime(data.updatedAt);
+    }
+
+    function isEligibleDonationListing(data) {
+      return data.status in ['active', 'partially_allocated'] &&
+             data.remainingQuantity > 0 &&
+             data.safety.safetyConfirmed == true;
+    }
+
+    function isValidDonationStatusTransition(prev, next) {
+      return (prev == next && prev != 'flagged') ||
+             (prev == 'active' && next in ['partially_allocated', 'fully_allocated', 'completed', 'expired', 'withdrawn', 'cancelled']) ||
+             (prev == 'partially_allocated' && next in ['active', 'fully_allocated', 'completed', 'expired', 'withdrawn', 'cancelled']) ||
+             (prev == 'fully_allocated' && next in ['partially_allocated', 'completed', 'expired', 'cancelled']);
+    }
+
+    function isValidDonationRequest(data) {
+      return hasRequiredFields(data, [
+               'id', 'donationId', 'donationFoodName', 'donorId', 'receiverId',
+               'receiverName', 'receiverLocation', 'requestedQuantity',
+               'approvedQuantity', 'unit', 'fulfillmentMethod', 'status',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id', 'donationId', 'donationFoodName', 'donorId', 'receiverId',
+               'receiverName', 'receiverOrganization', 'receiverLocation',
+               'requestedQuantity', 'approvedQuantity', 'unit',
+               'fulfillmentMethod', 'notes', 'dietaryNotes', 'status',
+               'rejectionReason', 'isDemo', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 128) &&
+             isValidString(data.donationId, 3, 128) &&
+             isValidString(data.donationFoodName, 2, 140) &&
+             isValidString(data.donorId, 1, 128) &&
+             isValidString(data.receiverId, 1, 128) &&
+             isValidString(data.receiverName, 2, 120) &&
+             isOptionalString(data, 'receiverOrganization', 0, 150) &&
+             isValidGeoLocation(data.receiverLocation) &&
+             data.requestedQuantity is number && data.requestedQuantity > 0 && data.requestedQuantity <= 10000 &&
+             data.approvedQuantity is number && data.approvedQuantity >= 0 && data.approvedQuantity <= data.requestedQuantity &&
+             isValidUnit(data.unit) &&
+             data.fulfillmentMethod in ['self_pickup', 'volunteer_delivery'] &&
+             isOptionalString(data, 'notes', 0, 500) &&
+             isOptionalString(data, 'dietaryNotes', 0, 300) &&
+             data.status in ['pending', 'approved', 'rejected', 'cancelled', 'fulfilled'] &&
+             isOptionalString(data, 'rejectionReason', 0, 500) &&
+             (!('isDemo' in data) || data.isDemo is bool) &&
+             isValidDateTime(data.createdAt) &&
+             isValidDateTime(data.updatedAt);
+    }
+
+    function isValidRequestTransition(prevData, nextData) {
+      let prev = prevData.status;
+      let next = nextData.status;
+      let isDonorActor = request.auth.uid == prevData.donorId;
+      let isReceiverActor = request.auth.uid == prevData.receiverId;
+
+      return (prev == 'pending' && next == 'approved' && isDonorActor && nextData.approvedQuantity > 0) ||
+             (prev == 'pending' && next == 'rejected' && isDonorActor && nextData.approvedQuantity == 0) ||
+             (prev == 'pending' && next == 'cancelled' && isReceiverActor && nextData.approvedQuantity == 0) ||
+             (prev == 'approved' && next == 'cancelled' && isReceiverActor && nextData.approvedQuantity == prevData.approvedQuantity) ||
+             (prev == 'approved' && next == 'fulfilled' && isReceiverActor && nextData.approvedQuantity == prevData.approvedQuantity);
+    }
+
+    function isValidLiveLocation(loc) {
+      return loc is map &&
+             hasRequiredFields(loc, ['enabled']) &&
+             hasOnlyAllowedFields(loc, ['enabled', 'lat', 'lng', 'expiresAt', 'updatedAt']) &&
+             loc.enabled is bool &&
+             (!('lat' in loc) || (loc.lat is number && loc.lat >= -90 && loc.lat <= 90)) &&
+             (!('lng' in loc) || (loc.lng is number && loc.lng >= -180 && loc.lng <= 180)) &&
+             (!('expiresAt' in loc) || isValidDateTime(loc.expiresAt)) &&
+             (!('updatedAt' in loc) || isValidDateTime(loc.updatedAt));
+    }
+
+    function isValidStatusHistoryEntry(entry) {
+      return entry is map &&
+             hasRequiredFields(entry, ['status', 'timestamp', 'actorId']) &&
+             hasOnlyAllowedFields(entry, ['status', 'timestamp', 'note', 'actorId']) &&
+             entry.status in [
+               'assigned', 'accepted', 'travelling_to_pickup', 'collected',
+               'in_transit', 'delivered', 'receipt_confirmed', 'cancelled', 'issue_reported'
+             ] &&
+             isValidDateTime(entry.timestamp) &&
+             isOptionalString(entry, 'note', 0, 400) &&
+             isValidString(entry.actorId, 1, 128);
+    }
+
+    function isValidDelivery(data) {
+      return hasRequiredFields(data, [
+               'id', 'requestId', 'donationId', 'foodName', 'quantity', 'unit',
+               'donorId', 'donorName', 'receiverId', 'receiverName',
+               'pickupLocation', 'dropoffLocation', 'pickupCode', 'deliveryCode',
+               'status', 'statusHistory', 'createdAt', 'updatedAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id', 'requestId', 'donationId', 'foodName', 'quantity', 'unit',
+               'donorId', 'donorName', 'receiverId', 'receiverName',
+               'volunteerId', 'volunteerName', 'pickupLocation', 'dropoffLocation',
+               'collectionInstructions', 'deliveryInstructions', 'pickupCode',
+               'deliveryCode', 'status', 'liveLocationSharing', 'issueReport',
+               'statusHistory', 'isDemo', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 128) &&
+             isValidString(data.requestId, 1, 128) &&
+             isValidString(data.donationId, 1, 128) &&
+             isValidString(data.foodName, 2, 140) &&
+             data.quantity is number && data.quantity > 0 && data.quantity <= 10000 &&
+             isValidUnit(data.unit) &&
+             isValidString(data.donorId, 1, 128) &&
+             isValidString(data.donorName, 1, 150) &&
+             isValidString(data.receiverId, 1, 128) &&
+             isValidString(data.receiverName, 1, 150) &&
+             isOptionalString(data, 'volunteerId', 1, 128) &&
+             isOptionalString(data, 'volunteerName', 1, 120) &&
+             isValidGeoLocation(data.pickupLocation) &&
+             isValidGeoLocation(data.dropoffLocation) &&
+             isOptionalString(data, 'collectionInstructions', 0, 400) &&
+             isOptionalString(data, 'deliveryInstructions', 0, 400) &&
+             isValidString(data.pickupCode, 4, 12) &&
+             isValidString(data.deliveryCode, 4, 12) &&
+             data.status in [
+               'assigned', 'accepted', 'travelling_to_pickup', 'collected',
+               'in_transit', 'delivered', 'receipt_confirmed', 'cancelled', 'issue_reported'
+             ] &&
+             (!('liveLocationSharing' in data) || isValidLiveLocation(data.liveLocationSharing)) &&
+             isOptionalString(data, 'issueReport', 0, 500) &&
+             data.statusHistory is list && data.statusHistory.size() >= 1 && data.statusHistory.size() <= 50 &&
+             isValidStatusHistoryEntry(data.statusHistory[data.statusHistory.size() - 1]) &&
+             (!('isDemo' in data) || data.isDemo is bool) &&
+             isValidDateTime(data.createdAt) &&
+             isValidDateTime(data.updatedAt);
+    }
+
+    function isValidDeliveryTransition(prev, next) {
+      return prev == next ||
+             (prev == 'assigned' && next in ['accepted', 'cancelled', 'issue_reported']) ||
+             (prev == 'accepted' && next in ['travelling_to_pickup', 'collected', 'cancelled', 'issue_reported']) ||
+             (prev == 'travelling_to_pickup' && next in ['collected', 'cancelled', 'issue_reported']) ||
+             (prev == 'collected' && next in ['in_transit', 'delivered', 'issue_reported']) ||
+             (prev == 'in_transit' && next in ['delivered', 'issue_reported']) ||
+             (prev == 'delivered' && next in ['receipt_confirmed', 'issue_reported']) ||
+             (prev == 'cancelled' && next == 'assigned') ||
+             (prev == 'issue_reported' && next in ['assigned', 'cancelled', 'delivered']);
+    }
+
+    function isDeliveryParticipant(data) {
+      return isAuthenticated() && (
+        data.donorId == request.auth.uid ||
+        data.receiverId == request.auth.uid ||
+        ('volunteerId' in data && data.volunteerId == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+
+    function isValidVolunteerAssignmentChange(prevData, nextData) {
+      let volChanged = request.resource.data.diff(resource.data).affectedKeys().hasAny(['volunteerId', 'volunteerName']);
+      return !volChanged ||
+             // Assigned volunteer can unassign themselves when cancelling
+             ('volunteerId' in prevData && prevData.volunteerId == request.auth.uid &&
+              nextData.status == 'cancelled' && !('volunteerId' in nextData) && !('volunteerName' in nextData)) ||
+             // Donor can assign/reassign a volunteer while status is 'assigned'
+             (prevData.donorId == request.auth.uid && prevData.status == 'assigned');
+    }
+
+    function isValidSafetyReport(data) {
+      return hasRequiredFields(data, [
+               'id', 'reporterId', 'reporterName', 'severity',
+               'category', 'description', 'status', 'createdAt', 'updatedAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id', 'donationId', 'deliveryId', 'reporterId', 'reporterName',
+               'severity', 'category', 'description', 'status', 'adminNotes',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 128) &&
+             isOptionalString(data, 'donationId', 1, 128) &&
+             isOptionalString(data, 'deliveryId', 1, 128) &&
+             isValidString(data.reporterId, 1, 128) &&
+             isValidString(data.reporterName, 1, 120) &&
+             data.severity in ['low', 'medium', 'high', 'critical'] &&
+             data.category in ['spoilage_concern', 'allergen_mismatch', 'packaging_damage', 'late_collection', 'abuse', 'other'] &&
+             isValidString(data.description, 10, 1500) &&
+             data.status in ['open', 'under_review', 'resolved', 'dismissed'] &&
+             isOptionalString(data, 'adminNotes', 0, 1000) &&
+             isValidDateTime(data.createdAt) &&
+             isValidDateTime(data.updatedAt);
+    }
+
+    function isValidNotification(data) {
+      return hasRequiredFields(data, [
+               'id', 'userId', 'type', 'title', 'message', 'read', 'createdAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id', 'userId', 'type', 'title', 'message',
+               'localizedTitle', 'localizedMessage', 'relatedId',
+               'read', 'createdAt'
+             ]) &&
+             isValidString(data.id, 1, 128) &&
+             isValidString(data.userId, 1, 128) &&
+             data.type in [
+               'nearby_food', 'request_received', 'request_approved',
+               'request_rejected', 'deadline_approaching', 'delivery_assigned',
+               'delivery_collected', 'delivery_in_transit', 'delivery_completed',
+               'receipt_confirmed', 'donation_cancelled', 'safety_report', 'system'
+             ] &&
+             isValidString(data.title, 1, 200) &&
+             isValidString(data.message, 1, 1000) &&
+             (!('localizedTitle' in data) || isValidLocalizedText(data.localizedTitle)) &&
+             (!('localizedMessage' in data) || isValidLocalizedText(data.localizedMessage)) &&
+             isOptionalString(data, 'relatedId', 0, 128) &&
+             data.read is bool &&
+             isValidDateTime(data.createdAt);
+    }
+
+    function isValidImpactRecord(data) {
+      return hasRequiredFields(data, [
+               'id', 'donationId', 'requestId', 'donorId', 'receiverId',
+               'category', 'city', 'portionsDelivered', 'weightKg',
+               'estimatedCo2SavedKg', 'confirmedAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id', 'donationId', 'requestId', 'deliveryId', 'donorId',
+               'receiverId', 'volunteerId', 'category', 'city',
+               'portionsDelivered', 'weightKg', 'estimatedCo2SavedKg',
+               'isDemo', 'confirmedAt'
+             ]) &&
+             isValidString(data.id, 1, 128) &&
+             isValidString(data.donationId, 1, 128) &&
+             isValidString(data.requestId, 1, 128) &&
+             isOptionalString(data, 'deliveryId', 1, 128) &&
+             isValidString(data.donorId, 1, 128) &&
+             isValidString(data.receiverId, 1, 128) &&
+             isOptionalString(data, 'volunteerId', 1, 128) &&
+             isValidFoodCategory(data.category) &&
+             isValidString(data.city, 2, 80) &&
+             data.portionsDelivered is int && data.portionsDelivered > 0 && data.portionsDelivered <= 50000 &&
+             data.weightKg is number && data.weightKg > 0 && data.weightKg <= 50000 &&
+             data.estimatedCo2SavedKg is number && data.estimatedCo2SavedKg >= 0 && data.estimatedCo2SavedKg <= 500000 &&
+             (!('isDemo' in data) || data.isDemo is bool) &&
+             isValidDateTime(data.confirmedAt);
+    }
+
+    function isValidSystemSettings(data) {
+      return hasRequiredFields(data, [
+               'matchingWeights', 'safetyRules', 'conversionFactors', 'demoModeEnabled'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'matchingWeights', 'safetyRules', 'conversionFactors', 'demoModeEnabled'
+             ]) &&
+             data.matchingWeights is map &&
+             hasRequiredFields(data.matchingWeights, [
+               'deadlineUrgency', 'demandCompatibility', 'distanceFeasibility',
+               'dietaryMatch', 'logisticsAvailability'
+             ]) &&
+             hasOnlyAllowedFields(data.matchingWeights, [
+               'deadlineUrgency', 'demandCompatibility', 'distanceFeasibility',
+               'dietaryMatch', 'logisticsAvailability'
+             ]) &&
+             data.matchingWeights.deadlineUrgency is number && data.matchingWeights.deadlineUrgency >= 0 && data.matchingWeights.deadlineUrgency <= 1 &&
+             data.matchingWeights.demandCompatibility is number && data.matchingWeights.demandCompatibility >= 0 && data.matchingWeights.demandCompatibility <= 1 &&
+             data.matchingWeights.distanceFeasibility is number && data.matchingWeights.distanceFeasibility >= 0 && data.matchingWeights.distanceFeasibility <= 1 &&
+             data.matchingWeights.dietaryMatch is number && data.matchingWeights.dietaryMatch >= 0 && data.matchingWeights.dietaryMatch <= 1 &&
+             data.matchingWeights.logisticsAvailability is number && data.matchingWeights.logisticsAvailability >= 0 && data.matchingWeights.logisticsAvailability <= 1 &&
+             data.safetyRules is map &&
+             hasRequiredFields(data.safetyRules, [
+               'minRemainingMinutesForRequest', 'minRemainingMinutesForVolunteerDelivery',
+               'requireAllergenDeclaration', 'requirePreparationTimestamp'
+             ]) &&
+             hasOnlyAllowedFields(data.safetyRules, [
+               'minRemainingMinutesForRequest', 'minRemainingMinutesForVolunteerDelivery',
+               'requireAllergenDeclaration', 'requirePreparationTimestamp'
+             ]) &&
+             data.safetyRules.minRemainingMinutesForRequest is int &&
+             data.safetyRules.minRemainingMinutesForRequest >= 5 &&
+             data.safetyRules.minRemainingMinutesForRequest <= 180 &&
+             data.safetyRules.minRemainingMinutesForVolunteerDelivery is int &&
+             data.safetyRules.minRemainingMinutesForVolunteerDelivery >= 15 &&
+             data.safetyRules.minRemainingMinutesForVolunteerDelivery <= 240 &&
+             data.safetyRules.requireAllergenDeclaration is bool &&
+             data.safetyRules.requirePreparationTimestamp is bool &&
+             data.conversionFactors is map &&
+             hasRequiredFields(data.conversionFactors, [
+               'kgPerPortionDefault', 'co2KgPerKgFoodEstimate',
+               'waterLitresPerKgFoodEstimate', 'methodologyNote'
+             ]) &&
+             hasOnlyAllowedFields(data.conversionFactors, [
+               'kgPerPortionDefault', 'co2KgPerKgFoodEstimate',
+               'waterLitresPerKgFoodEstimate', 'methodologyNote'
+             ]) &&
+             data.conversionFactors.kgPerPortionDefault is number &&
+             data.conversionFactors.kgPerPortionDefault > 0 &&
+             data.conversionFactors.kgPerPortionDefault <= 10 &&
+             data.conversionFactors.co2KgPerKgFoodEstimate is number &&
+             data.conversionFactors.co2KgPerKgFoodEstimate >= 0 &&
+             data.conversionFactors.co2KgPerKgFoodEstimate <= 50 &&
+             data.conversionFactors.waterLitresPerKgFoodEstimate is number &&
+             data.conversionFactors.waterLitresPerKgFoodEstimate >= 0 &&
+             data.conversionFactors.waterLitresPerKgFoodEstimate <= 10000 &&
+             isValidString(data.conversionFactors.methodologyNote, 1, 1000) &&
+             data.demoModeEnabled is bool;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Users: strict PII separation (owner or admin only); role & verificationStatus locked
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow create: if isAuthenticated() &&
+                       isValidUser(request.resource.data) &&
+                       request.resource.data.id == userId &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           request.resource.data.role in ['donor', 'receiver', 'volunteer'] &&
+                           request.resource.data.verificationStatus == 'pending' &&
+                           (!('isDemo' in request.resource.data) || request.resource.data.isDemo == false) &&
+                           (!request.resource.data.emailVerified || request.auth.token.email_verified == true)
+                         )
+                       );
+
+      allow update: if isAuthenticated() &&
+                       isValidUser(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'createdAt']) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           areImmutableFieldsUnchanged(['role', 'verificationStatus', 'isDemo']) &&
+                           (
+                             request.resource.data.emailVerified == resource.data.emailVerified ||
+                             (request.auth.token.email_verified == true && request.resource.data.emailVerified == true)
+                           )
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    // Donations: authenticated read of eligible listings or owner/admin;
+    // donor create with safety.safetyConfirmed == true;
+    // non-owners cannot modify remainingQuantity or status; admin full control
+    match /donations/{donationId} {
+      allow read: if isAuthenticated() && (
+        isEligibleDonationListing(resource.data) ||
+        resource.data.donorId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticated() &&
+                       isValidDonation(request.resource.data) &&
+                       request.resource.data.id == donationId &&
+                       request.resource.data.safety.safetyConfirmed == true &&
+                       request.resource.data.safety.disclaimerAccepted == true &&
+                       (
+                         isAdmin() ||
+                         (
+                           isDonor() &&
+                           request.resource.data.donorId == request.auth.uid &&
+                           request.resource.data.status == 'active' &&
+                           request.resource.data.remainingQuantity == request.resource.data.totalQuantity &&
+                           (!('isDemo' in request.resource.data) || request.resource.data.isDemo == false)
+                         )
+                       );
+
+      allow update: if isAuthenticated() &&
+                       isValidDonation(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'donorId', 'createdAt', 'isDemo']) &&
+                       (
+                         isAdmin() ||
+                         (
+                           resource.data.donorId == request.auth.uid &&
+                           isValidDonationStatusTransition(resource.data.status, request.resource.data.status) &&
+                           (
+                             request.resource.data.status == resource.data.status ||
+                             request.resource.data.status in ['partially_allocated', 'fully_allocated', 'completed'] ||
+                             request.resource.data.remainingQuantity == resource.data.remainingQuantity
+                           )
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    // Donation Requests: receiver create with receiverId == uid and status == 'pending';
+    // donor/receiver/admin read; validated state transitions on update
+    match /donationRequests/{requestId} {
+      allow read: if isAuthenticated() && (
+        resource.data.donorId == request.auth.uid ||
+        resource.data.receiverId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticated() &&
+                       isValidDonationRequest(request.resource.data) &&
+                       request.resource.data.id == requestId &&
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.approvedQuantity == 0 &&
+                       exists(/databases/$(database)/documents/donations/$(request.resource.data.donationId)) &&
+                       get(/databases/$(database)/documents/donations/$(request.resource.data.donationId)).data.donorId == request.resource.data.donorId &&
+                       (
+                         isAdmin() ||
+                         (
+                           isReceiver() &&
+                           request.resource.data.receiverId == request.auth.uid &&
+                           (!('isDemo' in request.resource.data) || request.resource.data.isDemo == false)
+                         )
+                       );
+
+      allow update: if isAuthenticated() &&
+                       isValidDonationRequest(request.resource.data) &&
+                       areImmutableFieldsUnchanged([
+                         'id', 'donationId', 'donationFoodName', 'donorId',
+                         'receiverId', 'receiverName', 'receiverOrganization',
+                         'receiverLocation', 'requestedQuantity', 'unit',
+                         'fulfillmentMethod', 'isDemo', 'createdAt'
+                       ]) &&
+                       (
+                         isAdmin() ||
+                         (
+                           (resource.data.donorId == request.auth.uid || resource.data.receiverId == request.auth.uid) &&
+                           isValidRequestTransition(resource.data, request.resource.data)
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    // Deliveries: only donor, receiver, assigned volunteer, or admin can read/update
+    match /deliveries/{deliveryId} {
+      allow read: if isDeliveryParticipant(resource.data);
+
+      allow create: if isAuthenticated() &&
+                       isValidDelivery(request.resource.data) &&
+                       request.resource.data.id == deliveryId &&
+                       exists(/databases/$(database)/documents/donationRequests/$(request.resource.data.requestId)) &&
+                       get(/databases/$(database)/documents/donationRequests/$(request.resource.data.requestId)).data.donorId == request.resource.data.donorId &&
+                       get(/databases/$(database)/documents/donationRequests/$(request.resource.data.requestId)).data.receiverId == request.resource.data.receiverId &&
+                       (
+                         isAdmin() ||
+                         (
+                           request.resource.data.donorId == request.auth.uid &&
+                           request.resource.data.status == 'assigned' &&
+                           (!('isDemo' in request.resource.data) || request.resource.data.isDemo == false)
+                         )
+                       );
+
+      allow update: if isDeliveryParticipant(resource.data) &&
+                       isValidDelivery(request.resource.data) &&
+                       (
+                         isAdmin() ||
+                         (
+                           areImmutableFieldsUnchanged([
+                             'id', 'requestId', 'donationId', 'foodName',
+                             'quantity', 'unit', 'donorId', 'donorName',
+                             'receiverId', 'receiverName', 'pickupLocation',
+                             'dropoffLocation', 'pickupCode', 'deliveryCode',
+                             'isDemo', 'createdAt'
+                           ]) &&
+                           isValidDeliveryTransition(resource.data.status, request.resource.data.status) &&
+                           isValidVolunteerAssignmentChange(resource.data, request.resource.data)
+                         )
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    // Safety Reports: authenticated create with reporterId == uid;
+    // reporter/admin read; only admin updates status
+    match /safetyReports/{reportId} {
+      allow read: if isAuthenticated() && (
+        resource.data.reporterId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isAuthenticated() &&
+                       isValidSafetyReport(request.resource.data) &&
+                       request.resource.data.id == reportId &&
+                       request.resource.data.reporterId == request.auth.uid &&
+                       (
+                         isAdmin() ||
+                         (
+                           request.resource.data.status == 'open' &&
+                           !('adminNotes' in request.resource.data)
+                         )
+                       );
+
+      allow update: if isAdmin() &&
+                       isValidSafetyReport(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'reporterId', 'createdAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    // Notifications: only userId == request.auth.uid can read or mark read == true
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+
+      allow create: if isAdmin() &&
+                       isValidNotification(request.resource.data) &&
+                       request.resource.data.id == notificationId;
+
+      allow update: if isAuthenticated() &&
+                       resource.data.userId == request.auth.uid &&
+                       isValidNotification(request.resource.data) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+                       request.resource.data.read == true;
+
+      allow delete: if isAdmin();
+    }
+
+    // Impact Records: authenticated read; server/admin write only to prevent double-counting
+    match /impactRecords/{recordId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAdmin() &&
+                       isValidImpactRecord(request.resource.data) &&
+                       request.resource.data.id == recordId;
+
+      allow update: if isAdmin() &&
+                       isValidImpactRecord(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'donationId', 'requestId', 'confirmedAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    // Activity Logs: admin read, server-only write
+    match /activityLogs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // AI Analysis Records: admin read, server-only write
+    match /aiAnalysis/{analysisId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // System Settings: authenticated read, admin write only
+    match /systemSettings/{settingId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidSystemSettings(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Default deny for any unmatched collections or subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

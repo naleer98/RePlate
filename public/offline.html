@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RePlate — Offline</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: Inter, system-ui, -apple-system, sans-serif;
+        background: #fff8ec;
+        color: #172b22;
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .card {
+        max-width: 440px;
+        background: #ffffff;
+        border: 1px solid #e3e9e2;
+        border-radius: 16px;
+        padding: 32px;
+        text-align: center;
+      }
+      img {
+        width: 112px;
+        height: 112px;
+        object-fit: contain;
+        margin-bottom: 16px;
+      }
+      h1 {
+        font-size: 1.25rem;
+        margin: 0 0 8px;
+        color: #205b32;
+      }
+      p {
+        font-size: 0.95rem;
+        line-height: 1.5;
+        color: #66736a;
+        margin: 0 0 20px;
+      }
+      button {
+        background: #205b32;
+        color: #ffffff;
+        border: none;
+        border-radius: 10px;
+        padding: 12px 20px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img src="/replate-logo.jpg" alt="RePlate Logo" />
+      <h1>You are currently offline</h1>
+      <p>
+        RePlate does not display cached food availability offline to protect food safety and prevent
+        inaccurate donation requests. Please reconnect to the internet and try again.
+      </p>
+      <button onclick="window.location.reload()">Retry Connection</button>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,8 @@
+# RePlate limitations
+
+- **Gemini access.** Compatible models are tried on transient capacity, quota, and model-availability errors. A project-wide quota or outage can exhaust the available options. The web voice panel uses turn-based chat and TTS. Manual donation entry remains available during Gemini outages. [Gemini API guidance](https://aistudio.google.com/docs/get-started)
+- **Browser and language coverage.** Browser checks used desktop Chromium builds and mobile viewport emulation. Synthetic browser speech and recording verified locale selection, editable transcripts, and microphone cleanup. Physical devices, browser speech service coverage, and pronunciation quality in local accents still need validation. English, Tamil, and Sinhala cover key navigation, splash and voice controls. Some dashboard, help, validation and error text remains English.
+- **Authentication and external services.** Live Google OAuth and delivery to a real reset inbox require Firebase administrator credentials, authorized domains, and a verified Resend sender. The API uses the JSON store with Firebase sign-in. The Maps integration has city and map-link fallbacks.
+- **Hosting and storage.** Local production smoke tests simulate the Render environment. Hosted disk behavior still needs verification. The JSON store uses one app instance. Password-reset delivery runs in the process, so a restart during delivery can require another request. Push delivery and multi-instance storage are outside the current implementation.
+- **Build output.** Vite reports an entry chunk above 500 kB minified.
+- **Public launch.** External provider setup and real-world food safety and privacy validation are still required before live food distribution.

@@ -1,0 +1,71 @@
+{
+  "name": "replate",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RePlate — AI-powered food rescue and redistribution platform for Sri Lanka (AI Kasthiram)",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c green,yellow \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:web": "vite --port 5173",
+    "dev:server": "tsx watch server/index.ts",
+    "build": "tsc --noEmit && tsc -p tsconfig.server.json && vite build",
+    "start": "node dist-server/server/index.js",
+    "seed": "tsx server/db/seed.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "tsc --noEmit && tsc -p tsconfig.server.json"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/noto-sans-sinhala": "^5.3.1",
+    "@fontsource-variable/noto-sans-tamil": "^5.3.1",
+    "@google/genai": "^3.2.0",
+    "@hookform/resolvers": "^5.0.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^5.3.0",
+    "express-rate-limit": "^7.5.0",
+    "firebase": "^13.5.0",
+    "firebase-admin": "^14.6.0",
+    "helmet": "^8.0.0",
+    "i18next": "^27.2.11",
+    "lucide-react": "^0.475.0",
+    "mdast-util-from-markdown": "^2.1.0",
+    "multer": "^2.5.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-hook-form": "^7.54.2",
+    "react-i18next": "^18.0.3",
+    "react-markdown": "^10.1.0",
+    "react-router-dom": "^7.2.0",
+    "recharts": "^2.15.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.9",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.2.0",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^22.13.5",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@types/supertest": "^6.0.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "jsdom": "^26.0.0",
+    "supertest": "^7.0.0",
+    "tailwindcss": "^4.0.9",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vite": "^6.4.6",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@^4.0.0"
+  },
+  "engines": {
+    "node": ">=24.12.0 <25"
+  }
+}
