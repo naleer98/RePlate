@@ -25,6 +25,12 @@
     "login": "உள்நுழைய",
     "getStarted": "ஆரம்பிக்கலாம்",
     "dashboard": "கட்டுப்பாட்டகம்",
+    "roles": {
+      "donor": "தானம் செய்பவர்",
+      "receiver": "பெறுநர்",
+      "admin": "நிர்வாகி",
+      "volunteer": "தன்னார்வலர்"
+    },
     "notifications": "அறிவிப்புகள்",
     "profile": "சுயவிவரம்",
     "settings": "அமைப்புகள்",

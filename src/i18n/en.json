@@ -25,6 +25,12 @@
     "login": "Login",
     "getStarted": "Get Started",
     "dashboard": "Dashboard",
+    "roles": {
+      "donor": "Donor",
+      "receiver": "Receiver",
+      "admin": "Admin",
+      "volunteer": "Volunteer"
+    },
     "notifications": "Notifications",
     "profile": "Profile",
     "settings": "Settings",

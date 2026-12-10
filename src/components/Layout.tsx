@@ -12,6 +12,9 @@ import {
   LogOut,
   WifiOff,
   LayoutDashboard,
+  Package,
+  HandHeart,
+  Shield,
   ShieldCheck,
   Truck,
   HeartHandshake,
@@ -22,6 +25,26 @@ import { LanguageSelector } from '@/components/ui/LanguageSelector';
 import { Button } from '@/components/ui/Button';
 import { useApp } from '@/contexts/AppContext';
 import { apiFetch } from '@/lib/api';
+import type { UserRole } from '@shared/types';
+
+const roleBadges = {
+  donor: { icon: Package, colors: 'border-[#C9DEC0] bg-tint-green text-forest' },
+  receiver: { icon: HandHeart, colors: 'border-blue-200 bg-blue-50 text-blue-800' },
+  admin: { icon: Shield, colors: 'border-amber-300 bg-amber-100 text-amber-900' },
+  volunteer: { icon: Truck, colors: 'border-violet-200 bg-violet-50 text-violet-800' },
+} satisfies Record<UserRole, { icon: typeof Package; colors: string }>;
+
+function NavbarRoleBadge({ role }: { role: UserRole }) {
+  const { t } = useTranslation();
+  const { icon: Icon, colors } = roleBadges[role];
+
+  return (
+    <span className={`inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${colors}`}>
+      <Icon className="size-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{t(`nav.roles.${role}`)}</span>
+    </span>
+  );
+}
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { t, i18n } = useTranslation();
@@ -74,6 +97,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const showInlineSearch = viewportWidth >= 1440;
   const showDesktopNav = viewportWidth >= 1220 && !navOverflowing;
   const showAuthButtonsInHeader = viewportWidth >= 640;
+  const showDashboardInHeader = viewportWidth >= 768;
 
   const dashboardPath = user
     ? user.role === 'donor'
@@ -221,8 +245,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     </span>
                   )}
                 </Link>
-                {showAuthButtonsInHeader && (
+                {showDashboardInHeader && (
                   <>
+                    <NavbarRoleBadge role={user.role} />
                     <Link to={dashboardPath} className="shrink-0">
                       <Button variant="primary" size="sm" leftIcon={<LayoutDashboard className="w-4 h-4" />}>
                         {t('nav.dashboard')}
@@ -273,6 +298,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </div>
+
+        {user && !showDashboardInHeader && (
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-soft px-3 py-2 sm:px-6">
+            <NavbarRoleBadge role={user.role} />
+            <Link to={dashboardPath} onClick={() => setMobileMenuOpen(false)}>
+              <Button variant="primary" size="sm">{t('nav.dashboard')}</Button>
+            </Link>
+          </div>
+        )}
 
         {/* Expandable Search Bar for < 1440px viewports */}
         {!showInlineSearch && mobileSearchOpen && (
@@ -349,9 +383,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <LanguageSelector compact onLanguageChanged={handleLanguageSync} />
               {user ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <Link to={dashboardPath} onClick={() => setMobileMenuOpen(false)}>
-                    <Button variant="primary" size="sm">{t('nav.dashboard')}</Button>
-                  </Link>
+                  {showDashboardInHeader && (
+                    <>
+                      <NavbarRoleBadge role={user.role} />
+                      <Link to={dashboardPath} onClick={() => setMobileMenuOpen(false)}>
+                        <Button variant="primary" size="sm">{t('nav.dashboard')}</Button>
+                      </Link>
+                    </>
+                  )}
                   <Link to="/settings" onClick={() => setMobileMenuOpen(false)}>
                     <Button variant="outline" size="sm" leftIcon={<Settings className="w-4 h-4" />}>
                       {t('nav.settings')}

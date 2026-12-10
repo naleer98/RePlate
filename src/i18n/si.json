@@ -25,6 +25,12 @@
     "login": "පිවිසෙන්න",
     "getStarted": "ආරම්භ කරන්න",
     "dashboard": "පුවරුව",
+    "roles": {
+      "donor": "පරිත්‍යාගශීලී",
+      "receiver": "ලබන්නා",
+      "admin": "පරිපාලක",
+      "volunteer": "ස්වේච්ඡා සේවක"
+    },
     "notifications": "දැනුම්දීම්",
     "profile": "පැතිකඩ",
     "settings": "සැකසුම්",
