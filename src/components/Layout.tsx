@@ -1,24 +1,19 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Bell,
+  ChevronDown,
   Menu,
   X,
-  Home,
   Search,
-  PlusCircle,
-  User,
   LogOut,
   WifiOff,
   LayoutDashboard,
   Package,
   HandHeart,
   Shield,
-  ShieldCheck,
   Truck,
-  HeartHandshake,
-  Settings,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { LanguageSelector } from '@/components/ui/LanguageSelector';
@@ -46,58 +41,69 @@ function NavbarRoleBadge({ role }: { role: UserRole }) {
   );
 }
 
-export function Layout({ children }: { children: React.ReactNode }) {
-  const { t, i18n } = useTranslation();
-  const { user, logout, isOnline, unreadNotifications, systemStatus } = useApp();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1440
-  );
-  const [navOverflowing, setNavOverflowing] = useState(false);
+type NavbarPanel = 'more' | 'menu' | 'search';
 
-  const headerInnerRef = useRef<HTMLDivElement | null>(null);
-  const navRef = useRef<HTMLElement | null>(null);
+const iconButtonClass =
+  'relative inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-border-soft bg-white text-forest hover:bg-tint-green aria-expanded:bg-tint-green';
+
+const primaryLinkClass =
+  'inline-flex min-h-[44px] items-center rounded-lg px-3 py-2 text-sm font-semibold text-ink hover:bg-tint-green aria-[current=page]:bg-tint-green aria-[current=page]:text-forest';
+
+const panelLinkClass =
+  'flex min-h-[44px] w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-start text-sm font-medium text-ink hover:bg-tint-green aria-[current=page]:bg-tint-green aria-[current=page]:text-forest [overflow-wrap:anywhere]';
+
+const dashboardClass =
+  'inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-lg border border-[#194827] bg-forest px-3 py-1.5 text-center text-sm font-semibold text-white shadow-sm hover:bg-[#194827] [overflow-wrap:anywhere]';
+
+export function Layout({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation();
+  const { user, logout, isOnline, unreadNotifications, systemStatus } = useApp();
+  const [openPanel, setOpenPanel] = useState<NavbarPanel | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const panelId = useId();
+  const activeTrigger = useRef<HTMLButtonElement | null>(null);
+  const searchInput = useRef<HTMLInputElement | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
-    const onResize = () => {
-      setViewportWidth(window.innerWidth);
-      setNavOverflowing(false);
+    if (!openPanel) return;
+    if (openPanel === 'search') searchInput.current?.focus();
+
+    const trigger = activeTrigger.current;
+    const panel = document.getElementById(`${panelId}-${openPanel}`);
+    const dismissOutside = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && !trigger?.contains(target) && !panel?.contains(target)) {
+        setOpenPanel(null);
+      }
     };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      setOpenPanel(null);
+      trigger?.focus();
+    };
 
-  // Re-evaluate nav fit whenever language, auth state, or viewport changes
-  useLayoutEffect(() => {
-    setNavOverflowing(false);
-    const id = window.requestAnimationFrame(() => {
-      const nav = navRef.current;
-      if (nav && nav.scrollWidth > nav.clientWidth + 2) {
-        setNavOverflowing(true);
-      }
-    });
-    return () => window.cancelAnimationFrame(id);
-  }, [i18n.language, user, viewportWidth]);
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    document.addEventListener('keydown', dismissOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('focusin', dismissOutside);
+      document.removeEventListener('keydown', dismissOnEscape);
+    };
+  }, [openPanel, panelId]);
 
-  useEffect(() => {
-    if (!headerInnerRef.current || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      const nav = navRef.current;
-      if (nav && nav.scrollWidth > nav.clientWidth + 2) {
-        setNavOverflowing(true);
-      }
-    });
-    ro.observe(headerInnerRef.current);
-    return () => ro.disconnect();
-  }, []);
+  const togglePanel = (panel: NavbarPanel, trigger: HTMLButtonElement) => {
+    activeTrigger.current = trigger;
+    setOpenPanel((current) => current === panel ? null : panel);
+  };
 
-  const showInlineSearch = viewportWidth >= 1440;
-  const showDesktopNav = viewportWidth >= 1220 && !navOverflowing;
-  const showAuthButtonsInHeader = viewportWidth >= 640;
-  const showDashboardInHeader = viewportWidth >= 768;
+  const closePanel = () => {
+    if (!openPanel) return;
+    setOpenPanel(null);
+    activeTrigger.current?.focus();
+  };
 
   const dashboardPath = user
     ? user.role === 'donor'
@@ -113,13 +119,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
     e.preventDefault();
     if (!searchTerm.trim()) return;
     navigate(`/search?q=${encodeURIComponent(searchTerm.trim())}`);
-    setMobileMenuOpen(false);
-    setMobileSearchOpen(false);
+    closePanel();
   };
 
   const handleLogout = () => {
     logout();
-    setMobileMenuOpen(false);
+    closePanel();
     navigate('/');
   };
 
@@ -132,26 +137,36 @@ export function Layout({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const isNonLatin = i18n.language === 'ta' || i18n.language === 'si';
-
-  const navLinkCls = ({ isActive }: { isActive: boolean }) =>
-    `px-3 py-2 rounded-lg font-semibold transition-colors whitespace-nowrap shrink-0 leading-[1.6] ${
-      isNonLatin ? 'text-[13px]' : 'text-[13px] min-[1440px]:text-sm'
-    } ${
-      isActive
-        ? 'bg-tint-green text-forest'
-        : 'text-[#172B22] hover:bg-[#EAF4E5]/70'
-    }`;
-
-  const navItems = [
+  const primaryLinks = [
     { to: '/', label: t('nav.home'), end: true },
     { to: '/find-food', label: t('nav.findFood') },
     { to: user?.role === 'donor' ? '/donor/create' : '/register?role=donor', label: t('nav.donateFood') },
+  ];
+
+  const secondaryLinks = [
     { to: '/how-it-works', label: t('nav.howItWorks') },
     { to: '/impact', label: t('nav.ourImpact') },
     { to: '/about', label: t('nav.aboutUs') },
     { to: '/volunteer', label: t('nav.becomeVolunteer') },
+    { to: '/safety-guidelines', label: t('footer.safetyGuidelines') },
+    { to: '/help', label: t('nav.helpCentre') },
   ];
+
+  const accountLinks = user ? (
+    <>
+      <NavLink to="/profile" onClick={closePanel} className={panelLinkClass}>{t('nav.profile')}</NavLink>
+      <NavLink to="/settings" onClick={closePanel} className={panelLinkClass}>{t('nav.settings')}</NavLink>
+      <button type="button" onClick={handleLogout} className={`${panelLinkClass} cursor-pointer`}>
+        <LogOut className="size-4 shrink-0" aria-hidden="true" />
+        {t('nav.logout')}
+      </button>
+    </>
+  ) : (
+    <>
+      <Link to="/login" onClick={closePanel} className={panelLinkClass}>{t('nav.login')}</Link>
+      <Link to="/register" onClick={closePanel} className={dashboardClass}>{t('nav.getStarted')}</Link>
+    </>
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FFF8EC] text-[#172B22]">
@@ -166,270 +181,151 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-border-soft bg-white/95 shadow-card backdrop-blur-sm">
-        <div
-          ref={headerInnerRef}
-          className="max-w-[1640px] mx-auto px-3 sm:px-6 h-[68px] flex items-center justify-between gap-2 sm:gap-4"
-        >
-          {/* LEFT: Original Logo (contains RePlate wordmark + tagline; no duplicate text) */}
-          <div className="flex items-center shrink-0">
-            <Link
-              to="/"
-              className="inline-flex items-center shrink-0 rounded-xl focus-visible:outline-offset-2"
-              aria-label="RePlate — Less Waste. Less Hunger."
-            >
-              <img
-                src="/replate-logo.jpg"
-                alt="RePlate — Less Waste. Less Hunger."
-                className="h-11 sm:h-12 w-auto object-contain rounded-lg select-none"
-                draggable={false}
-              />
-            </Link>
-          </div>
+        <div className="mx-auto flex min-h-[68px] max-w-[1640px] flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 sm:gap-x-3 sm:px-6">
+          <Link
+            to="/"
+            onClick={closePanel}
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-xl focus-visible:outline-offset-2"
+            aria-label={`${t('brand.name')} ? ${t('nav.home')}`}
+          >
+            <img
+              src="/replate-logo.jpg"
+              alt=""
+              className="h-11 w-auto select-none rounded-lg object-contain sm:h-12"
+              draggable={false}
+            />
+          </Link>
 
-          {/* CENTRE: Desktop Navigation (all 7 links, auto-collapses to hamburger if space is insufficient) */}
-          {showDesktopNav && (
-            <nav
-              ref={navRef}
-              className="flex items-center justify-center gap-1 min-w-0 flex-1 overflow-hidden px-1"
-              aria-label="Primary navigation"
-            >
-              {navItems.map((item) => (
-                <NavLink key={item.to} to={item.to} end={item.end} className={navLinkCls}>
-                  {item.label}
-                </NavLink>
-              ))}
-            </nav>
-          )}
-
-          {/* RIGHT: Search + Language Selector + Auth/Actions + Hamburger */}
-          <div className="flex items-center gap-2 shrink-0">
-            {showInlineSearch ? (
-              <form onSubmit={handleGlobalSearch} className="flex items-center relative">
-                <Search className="w-4 h-4 text-[#66736A] absolute left-3 pointer-events-none" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder={t('nav.searchPlaceholder')}
-                  aria-label={t('nav.searchPlaceholder')}
-                  className="w-44 xl:w-52 min-h-10 rounded-xl border border-border-soft bg-[#F5F8F2] pl-9 pr-3 text-sm text-ink focus:border-forest focus:bg-white"
-                />
-              </form>
-            ) : (
+          <nav aria-label={t('nav.navigation')} className="hidden flex-1 items-center justify-center gap-0.5 xl:flex">
+            {primaryLinks.map(({ to, label, end }) => (
+              <NavLink key={to} to={to} end={end} onClick={closePanel} className={primaryLinkClass}>
+                {label}
+              </NavLink>
+            ))}
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setMobileSearchOpen((v) => !v)}
-                aria-label={t('common.search')}
-                aria-expanded={mobileSearchOpen}
-                className="inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-[#E3E9E2] bg-white hover:bg-[#EAF4E5] text-[#205B32] cursor-pointer shrink-0"
+                aria-expanded={openPanel === 'more'}
+                aria-controls={`${panelId}-more`}
+                onClick={(event) => togglePanel('more', event.currentTarget)}
+                className={`${primaryLinkClass} gap-1.5 aria-expanded:bg-tint-green`}
               >
-                <Search className="w-4 h-4" aria-hidden="true" />
+                {t('nav.more')}
+                <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
               </button>
-            )}
+              <div
+                id={`${panelId}-more`}
+                hidden={openPanel !== 'more'}
+                className="absolute start-0 top-full mt-2 max-h-[65dvh] w-60 overflow-y-auto overscroll-contain rounded-xl border border-border-soft bg-white p-1.5 shadow-raised"
+              >
+                {secondaryLinks.map(({ to, label }) => (
+                  <NavLink key={to} to={to} onClick={closePanel} className={panelLinkClass}>{label}</NavLink>
+                ))}
+                {user && <div className="mt-1 border-t border-border-soft pt-1">{accountLinks}</div>}
+              </div>
+            </div>
+          </nav>
+
+          <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              aria-label={t('common.search')}
+              aria-expanded={openPanel === 'search'}
+              aria-controls={`${panelId}-search`}
+              onClick={(event) => togglePanel('search', event.currentTarget)}
+              className={iconButtonClass}
+            >
+              {openPanel === 'search' ? <X className="size-5" aria-hidden="true" /> : <Search className="size-5" aria-hidden="true" />}
+            </button>
+            <div
+              id={`${panelId}-search`}
+              hidden={openPanel !== 'search'}
+              className="absolute inset-x-0 top-full border-y border-border-soft bg-white px-3 py-3 shadow-raised sm:px-6"
+            >
+              <form role="search" aria-label={t('common.search')} onSubmit={handleGlobalSearch} className="mx-auto flex max-w-2xl items-center gap-2">
+                <input
+                  ref={searchInput}
+                  type="search"
+                  value={searchTerm}
+                  onChange={(event) => setSearchTerm(event.target.value)}
+                  placeholder={t('nav.searchPlaceholder')}
+                  aria-label={t('nav.searchPlaceholder')}
+                  className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-border-soft bg-[#F5F8F2] px-3 text-ink focus:border-forest sm:text-sm"
+                />
+                <Button type="submit">{t('common.search')}</Button>
+              </form>
+            </div>
 
             <LanguageSelector onLanguageChanged={handleLanguageSync} />
 
-            {user ? (
-              <div className="flex items-center gap-2 shrink-0">
-                <Link
-                  to="/notifications"
-                  aria-label={t('nav.notifications')}
-                  className="relative p-2 rounded-xl border border-[#E3E9E2] bg-white hover:bg-[#EAF4E5] transition-colors shrink-0"
-                >
-                  <Bell className="w-4 h-4 text-[#205B32]" aria-hidden="true" />
-                  {unreadNotifications > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] rounded-full bg-[#F5A623] text-[#172B22] text-[10px] font-bold flex items-center justify-center px-1">
-                      {unreadNotifications}
-                    </span>
-                  )}
-                </Link>
-                {showDashboardInHeader && (
-                  <>
-                    <NavbarRoleBadge role={user.role} />
-                    <Link to={dashboardPath} className="shrink-0">
-                      <Button variant="primary" size="sm" leftIcon={<LayoutDashboard className="w-4 h-4" />}>
-                        {t('nav.dashboard')}
-                      </Button>
-                    </Link>
-                    <Link
-                      to="/profile"
-                      aria-label={t('nav.profile')}
-                      className="hidden md:inline-flex p-2 rounded-xl border border-[#E3E9E2] bg-white hover:bg-[#EAF4E5] shrink-0"
-                    >
-                      <User className="w-4 h-4 text-[#205B32]" aria-hidden="true" />
-                    </Link>
-                    {showDesktopNav && (
-                      <Button variant="outline" size="sm" aria-label={t('nav.logout')} title={t('nav.logout')} onClick={handleLogout}>
-                        <LogOut className="w-4 h-4" aria-hidden="true" />
-                      </Button>
-                    )}
-                  </>
+            {user && (
+              <Link
+                to="/notifications"
+                onClick={closePanel}
+                aria-label={unreadNotifications > 0 ? t('nav.notificationsUnread', { count: unreadNotifications }) : t('nav.notifications')}
+                className={iconButtonClass}
+              >
+                <Bell className="size-5" aria-hidden="true" />
+                {unreadNotifications > 0 && (
+                  <span aria-hidden="true" className="absolute end-0.5 top-0.5 min-w-[16px] rounded-full bg-orange px-1 text-center text-[10px] font-bold text-ink">
+                    {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                  </span>
                 )}
-              </div>
-            ) : (
-              showAuthButtonsInHeader && (
-                <div className="flex items-center gap-2 shrink-0">
-                  <Link to="/login" className="shrink-0">
-                    <Button variant="outline" size="sm">
-                      {t('nav.login')}
-                    </Button>
-                  </Link>
-                  <Link to="/register" className="shrink-0">
-                    <Button variant="primary" size="sm">
-                      {t('nav.getStarted')}
-                    </Button>
-                  </Link>
-                </div>
-              )
+              </Link>
             )}
 
-            {!showDesktopNav && (
+            <div className="xl:hidden">
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen((v) => !v)}
-                aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-                aria-expanded={mobileMenuOpen}
-                className="inline-flex items-center justify-center w-10 h-10 rounded-xl border border-[#E3E9E2] bg-white text-[#172B22] hover:bg-[#EAF4E5] cursor-pointer shrink-0"
+                aria-label={t('nav.menu')}
+                aria-expanded={openPanel === 'menu'}
+                aria-controls={`${panelId}-menu`}
+                onClick={(event) => togglePanel('menu', event.currentTarget)}
+                className={iconButtonClass}
               >
-                {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+                {openPanel === 'menu' ? <X className="size-5" aria-hidden="true" /> : <Menu className="size-5" aria-hidden="true" />}
               </button>
-            )}
-          </div>
-        </div>
-
-        {user && !showDashboardInHeader && (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-soft px-3 py-2 sm:px-6">
-            <NavbarRoleBadge role={user.role} />
-            <Link to={dashboardPath} onClick={() => setMobileMenuOpen(false)}>
-              <Button variant="primary" size="sm">{t('nav.dashboard')}</Button>
-            </Link>
-          </div>
-        )}
-
-        {/* Expandable Search Bar for < 1440px viewports */}
-        {!showInlineSearch && mobileSearchOpen && (
-          <div className="border-t border-[#E3E9E2] bg-[#FFF8EC]/50 px-3 sm:px-6 py-3">
-            <form onSubmit={handleGlobalSearch} className="max-w-2xl mx-auto flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[#66736A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder={t('nav.searchPlaceholder')}
-                  aria-label={t('nav.searchPlaceholder')}
-                  autoFocus
-                  className="w-full min-h-[42px] rounded-xl border border-[#E3E9E2] bg-white pl-9 pr-3 text-sm text-[#172B22] focus:border-[#205B32] focus:outline-none"
-                />
-              </div>
-              <Button type="submit" size="sm" variant="primary">
-                {t('common.search')}
-              </Button>
-            </form>
-          </div>
-        )}
-
-        {/* Responsive Drawer for Tablet / Mobile / Compact Laptop */}
-        {!showDesktopNav && mobileMenuOpen && (
-          <div className="border-t border-[#E3E9E2] bg-white px-4 py-4 space-y-4 shadow-lg">
-            <form onSubmit={handleGlobalSearch} className="flex items-center gap-2">
-              <input
-                type="search"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder={t('nav.searchPlaceholder')}
-                className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-[#E3E9E2] px-3.5 text-sm"
-              />
-              <Button type="submit" size="sm" variant="primary">
-                {t('common.search')}
-              </Button>
-            </form>
-
-            <nav aria-label="Mobile navigation" className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-              {navItems.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={({ isActive }) =>
-                    `px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-                      isActive ? 'bg-[#EAF4E5] text-[#205B32] font-semibold' : 'bg-[#FFF8EC] text-[#172B22] hover:bg-[#EAF4E5]/60'
-                    }`
-                  }
-                >
-                  {item.label}
-                </NavLink>
-              ))}
-              <Link
-                to="/safety-guidelines"
-                onClick={() => setMobileMenuOpen(false)}
-                className="px-3.5 py-2.5 rounded-xl bg-[#FFF8EC] text-sm font-medium hover:bg-[#EAF4E5]/60"
+              <nav
+                id={`${panelId}-menu`}
+                hidden={openPanel !== 'menu'}
+                aria-label={t('nav.navigation')}
+                className="absolute inset-x-0 top-full max-h-[65dvh] overflow-y-auto overscroll-contain border-y border-border-soft bg-white px-3 py-3 shadow-raised sm:px-6"
               >
-                {t('footer.safetyGuidelines')}
-              </Link>
-              <Link
-                to="/help"
-                onClick={() => setMobileMenuOpen(false)}
-                className="px-3.5 py-2.5 rounded-xl bg-[#FFF8EC] text-sm font-medium hover:bg-[#EAF4E5]/60"
-              >
-                {t('nav.helpCentre')}
-              </Link>
-            </nav>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E3E9E2]">
-              <LanguageSelector compact onLanguageChanged={handleLanguageSync} />
-              {user ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  {showDashboardInHeader && (
-                    <>
-                      <NavbarRoleBadge role={user.role} />
-                      <Link to={dashboardPath} onClick={() => setMobileMenuOpen(false)}>
-                        <Button variant="primary" size="sm">{t('nav.dashboard')}</Button>
-                      </Link>
-                    </>
-                  )}
-                  <Link to="/settings" onClick={() => setMobileMenuOpen(false)}>
-                    <Button variant="outline" size="sm" leftIcon={<Settings className="w-4 h-4" />}>
-                      {t('nav.settings')}
-                    </Button>
-                  </Link>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleLogout}
-                    leftIcon={<LogOut className="w-4 h-4" />}
-                  >
-                    {t('nav.logout')}
-                  </Button>
+                <div className="mx-auto grid max-w-4xl grid-cols-2 gap-1 sm:grid-cols-3">
+                  {[...primaryLinks, ...secondaryLinks].map(({ to, label }) => (
+                    <NavLink key={to} to={to} end={to === '/'} onClick={closePanel} className={panelLinkClass}>{label}</NavLink>
+                  ))}
                 </div>
-              ) : (
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                  <Link to="/login" onClick={() => setMobileMenuOpen(false)} className="flex-1 sm:flex-initial">
-                    <Button variant="outline" size="md" className="w-full">
-                      {t('nav.login')}
-                    </Button>
-                  </Link>
-                  <Link to="/register" onClick={() => setMobileMenuOpen(false)} className="flex-1 sm:flex-initial">
-                    <Button variant="primary" size="md" className="w-full">
-                      {t('nav.getStarted')}
-                    </Button>
-                  </Link>
+                <div className="mx-auto mt-2 grid max-w-4xl grid-cols-2 items-center gap-1 border-t border-border-soft pt-2 sm:grid-cols-3">
+                  {accountLinks}
                 </div>
-              )}
+              </nav>
             </div>
           </div>
-        )}
+
+          {user ? (
+            <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 max-sm:basis-full max-sm:border-t max-sm:border-border-soft max-sm:pt-1">
+              <NavbarRoleBadge role={user.role} />
+              <Link to={dashboardPath} onClick={closePanel} className={dashboardClass}>
+                <LayoutDashboard className="size-4 shrink-0" aria-hidden="true" />
+                {t('nav.dashboard')}
+              </Link>
+            </div>
+          ) : (
+            <div className="hidden items-center gap-2 xl:flex">
+              <Link to="/login" onClick={closePanel} className={primaryLinkClass}>{t('nav.login')}</Link>
+              <Link to="/register" onClick={closePanel} className={dashboardClass}>{t('nav.getStarted')}</Link>
+            </div>
+          )}
+        </div>
       </header>
 
-      {/* Main Content */}
-      <main className={`flex-1 ${user ? 'pb-20 md:pb-0' : ''}`}>{children}</main>
+      <main className="flex-1">{children}</main>
 
       {/* Footer */}
       <footer className="bg-white border-t border-[#E3E9E2] mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+        <div className={`max-w-7xl mx-auto px-4 sm:px-6 py-10 grid grid-cols-1 sm:grid-cols-2 gap-8 ${import.meta.env.VITE_CONTACT_EMAIL ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
           <div>
             <div className="flex items-center gap-3">
               <BrandLogo size="md" />
@@ -468,76 +364,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </ul>
           </div>
 
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold text-[#172B22]">Language / மொழி / භාෂාව</h3>
-            <LanguageSelector compact onLanguageChanged={handleLanguageSync} />
-            {import.meta.env.VITE_CONTACT_EMAIL && (
-              <p className="text-xs text-[#66736A]">
-                {t('footer.contact')}:{' '}
-                <a href={`mailto:${import.meta.env.VITE_CONTACT_EMAIL}`} className="text-[#205B32] underline">
-                  {import.meta.env.VITE_CONTACT_EMAIL}
-                </a>
-              </p>
-            )}
-          </div>
+          {import.meta.env.VITE_CONTACT_EMAIL && (
+            <p className="text-xs text-[#66736A]">
+              {t('footer.contact')}:{' '}
+              <a href={`mailto:${import.meta.env.VITE_CONTACT_EMAIL}`} className="break-all text-[#205B32] underline">
+                {import.meta.env.VITE_CONTACT_EMAIL}
+              </a>
+            </p>
+          )}
         </div>
         <div className="border-t border-[#E3E9E2] px-4 py-4 text-center text-xs text-[#66736A]">
           © {new Date().getFullYear()} RePlate — {t('brand.tagline')} · AI Kasthiram Competition Prototype
         </div>
       </footer>
 
-      {/* Mobile Bottom Navigation for Authenticated Users */}
-      {user && (
-        <nav
-          aria-label="Mobile bottom navigation"
-          className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E3E9E2] pb-safe flex items-center justify-around h-16"
-        >
-          <NavLink to="/" end className={({ isActive }) => `flex flex-col items-center gap-0.5 text-[11px] font-medium px-2 py-1 ${isActive ? 'text-[#205B32]' : 'text-[#66736A]'}`}>
-            <Home className="w-5 h-5" />
-            <span>{t('nav.home')}</span>
-          </NavLink>
-
-          <NavLink to="/find-food" className={({ isActive }) => `flex flex-col items-center gap-0.5 text-[11px] font-medium px-2 py-1 ${isActive ? 'text-[#205B32]' : 'text-[#66736A]'}`}>
-            <Search className="w-5 h-5" />
-            <span>{t('nav.findFood')}</span>
-          </NavLink>
-
-          {user.role === 'donor' ? (
-            <NavLink to="/donor/create" className={({ isActive }) => `flex flex-col items-center gap-0.5 text-[11px] font-medium px-2 py-1 ${isActive ? 'text-[#205B32]' : 'text-[#66736A]'}`}>
-              <PlusCircle className="w-5 h-5" />
-              <span>{t('nav.donateFood')}</span>
-            </NavLink>
-          ) : user.role === 'volunteer' ? (
-            <NavLink to="/volunteer/dashboard" className={({ isActive }) => `flex flex-col items-center gap-0.5 text-[11px] font-medium px-2 py-1 ${isActive ? 'text-[#205B32]' : 'text-[#66736A]'}`}>
-              <Truck className="w-5 h-5" />
-              <span>Deliveries</span>
-            </NavLink>
-          ) : user.role === 'admin' ? (
-            <NavLink to="/admin" className={({ isActive }) => `flex flex-col items-center gap-0.5 text-[11px] font-medium px-2 py-1 ${isActive ? 'text-[#205B32]' : 'text-[#66736A]'}`}>
-              <ShieldCheck className="w-5 h-5" />
-              <span>Admin</span>
-            </NavLink>
-          ) : (
-            <NavLink to="/receiver" className={({ isActive }) => `flex flex-col items-center gap-0.5 text-[11px] font-medium px-2 py-1 ${isActive ? 'text-[#205B32]' : 'text-[#66736A]'}`}>
-              <HeartHandshake className="w-5 h-5" />
-              <span>Requests</span>
-            </NavLink>
-          )}
-
-          <NavLink to="/notifications" className={({ isActive }) => `relative flex flex-col items-center gap-0.5 text-[11px] font-medium px-2 py-1 ${isActive ? 'text-[#205B32]' : 'text-[#66736A]'}`}>
-            <Bell className="w-5 h-5" />
-            <span>{t('nav.notifications')}</span>
-            {unreadNotifications > 0 && (
-              <span className="absolute top-0 right-2 w-2 h-2 rounded-full bg-[#F5A623]" />
-            )}
-          </NavLink>
-
-          <NavLink to="/profile" className={({ isActive }) => `flex flex-col items-center gap-0.5 text-[11px] font-medium px-2 py-1 ${isActive ? 'text-[#205B32]' : 'text-[#66736A]'}`}>
-            <User className="w-5 h-5" />
-            <span>{t('nav.profile')}</span>
-          </NavLink>
-        </nav>
-      )}
     </div>
   );
 }

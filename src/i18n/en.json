@@ -15,6 +15,10 @@
     "initError": "Could not connect to application services. You can retry or continue in offline-safe mode."
   },
   "nav": {
+    "navigation": "Main navigation",
+    "menu": "Navigation menu",
+    "more": "More",
+    "language": "Language",
     "home": "Home",
     "findFood": "Find Food",
     "donateFood": "Donate Food",
@@ -32,6 +36,7 @@
       "volunteer": "Volunteer"
     },
     "notifications": "Notifications",
+    "notificationsUnread": "Notifications ({{count}} unread)",
     "profile": "Profile",
     "settings": "Settings",
     "helpCentre": "Help Centre",

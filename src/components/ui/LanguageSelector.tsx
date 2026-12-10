@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Globe } from 'lucide-react';
 import { setAppLanguage } from '@/i18n';
@@ -17,7 +17,8 @@ const LANGUAGES: Array<{ code: LanguageCode; label: string; native: string }> = 
 ];
 
 export function LanguageSelector({ compact = false, onLanguageChanged, className = '' }: LanguageSelectorProps) {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const selectId = useId();
   const current = (i18n.language as LanguageCode) || 'en';
 
   const handleSelect = (code: LanguageCode) => {
@@ -27,7 +28,7 @@ export function LanguageSelector({ compact = false, onLanguageChanged, className
 
   if (compact) {
     return (
-      <div className={`inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-border-soft bg-[#F5F8F2] p-1 ${className}`} role="group" aria-label="Language selector">
+      <div className={`inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-border-soft bg-[#F5F8F2] p-1 ${className}`} role="group" aria-label={t('nav.language')}>
         {LANGUAGES.map((l) => {
           const active = current === l.code;
           return (
@@ -50,16 +51,16 @@ export function LanguageSelector({ compact = false, onLanguageChanged, className
   }
 
   return (
-    <div className={`inline-flex items-center gap-1.5 shrink-0 ${className}`}>
+    <div className={`inline-flex min-w-0 max-w-full items-center gap-1.5 ${className}`}>
       <Globe className="w-4 h-4 text-[#205B32] shrink-0 hidden sm:block" aria-hidden="true" />
-      <label htmlFor="replate-lang-select" className="sr-only">
-        Select Language
+      <label htmlFor={selectId} className="sr-only">
+        {t('nav.language')}
       </label>
       <select
-        id="replate-lang-select"
+        id={selectId}
         value={current}
         onChange={(e) => handleSelect(e.target.value as LanguageCode)}
-        className="min-h-[38px] rounded-xl border border-[#E3E9E2] bg-white px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-medium text-[#172B22] cursor-pointer focus:border-[#205B32]"
+        className="min-h-[44px] min-w-0 rounded-xl border border-[#E3E9E2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#172B22] cursor-pointer focus:border-[#205B32] sm:px-3 sm:text-sm"
       >
         {LANGUAGES.map((l) => (
           <option key={l.code} value={l.code} lang={l.code}>
